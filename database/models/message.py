@@ -1,11 +1,12 @@
 import uuid
 from datetime import datetime
-from uuid import UUID
 
 from sqlalchemy import String, ForeignKey, Integer, Column, Text, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from .base import Base
+
 
 class Message(Base):
     __tablename__ = "messages"
@@ -24,7 +25,7 @@ class Message(Base):
     response_id = Column(String, nullable=True)
     tokens = Column(Integer, nullable=True)
 
-    metadata = Column(JSONB, nullable=True)
+    meta = Column(JSONB, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 

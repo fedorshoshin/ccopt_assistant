@@ -11,9 +11,9 @@ class Summary(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
-    conversation_id = Column(
+    chat_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("conversations.id", ondelete="CASCADE"),
+        ForeignKey("chats.id", ondelete="CASCADE"),
         index=True
     )
 
@@ -27,4 +27,4 @@ class Summary(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    conversation = relationship("Conversation", backref="summaries")
+    chat = relationship("chat", backref="summaries")
