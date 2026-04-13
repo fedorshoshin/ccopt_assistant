@@ -418,8 +418,6 @@ def chat():
     except Exception as e:
         logging.exception("Error in /chat")
         return jsonify({"ok": False, "error": str(e)}), 500
-    finally:
-        db.close()
 
 
 if __name__ == "__main__":
