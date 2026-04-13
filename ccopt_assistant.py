@@ -169,64 +169,6 @@ def get_client() -> OpenAI:
     return OpenAI(api_key=api_key, timeout=OPENAI_TIMEOUT_S)
 
 
-def run_and_wait(client: OpenAI, thread_id: str) -> None:
-    run = client.beta.threads.runs.create(
-        thread_id=thread_id,
-        assistant_id=ASSISTANT_ID
-    )
-
-    start = time.time()
-    while True:
-        r = client.beta.threads.runs.retrieve(thread_id=thread_id, run_id=run.id)
-        if r.status in ("completed", "failed", "cancelled", "expired"):
-            if r.status != "completed":
-                raise RuntimeError(f"Assistant run status={r.status}")
-            return
-
-        if time.time() - start > OPENAI_TIMEOUT_S:
-            raise TimeoutError(f"Assistant run timed out after {OPENAI_TIMEOUT_S}s (status={r.status})")
-
-        time.sleep(OPENAI_POLL_INTERVAL_S)
-
-
-def get_latest_assistant_text(client: OpenAI, thread_id: str) -> str:
-    msgs = client.beta.threads.messages.list(thread_id=thread_id, limit=20)
-    for m in msgs.data:
-        if m.role != "assistant":
-            continue
-        parts = []
-        for c in m.content:
-            if c.type == "text":
-                parts.append(c.text.value)
-        if parts:
-            return "\n".join(parts).strip()
-    return ""
-
-
-def get_thread_messages(client: OpenAI, thread_id: str, limit: int = 50) -> list[dict]:
-    """
-    Returns a simplified chat history for GUI:
-    [{ "role": "user"|"assistant", "text": "...", "created_at": 1234567890 }]
-    """
-    msgs = client.beta.threads.messages.list(thread_id=thread_id, limit=limit)
-    out: list[dict] = []
-
-    # API returns newest-first; we reverse for ChatGPT-like view
-    for m in reversed(msgs.data):
-        parts = []
-        for c in m.content:
-            if c.type == "text":
-                parts.append(c.text.value)
-        text_value = "\n".join(parts).strip()
-        out.append({
-            "role": m.role,
-            "text": text_value,
-            "created_at": getattr(m, "created_at", None)
-        })
-
-    return out
-
-
 # ----------------------------
 # API
 # ----------------------------
