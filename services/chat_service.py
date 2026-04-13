@@ -15,11 +15,6 @@ class ChatService:
         self.db.commit()
         return convo
 
-    def get_or_create(self, chat_id):
-        chat = self.get(chat_id)
-        if chat is None:
-            return self.create().id
-        return chat.id
 
     def delete(self, chat_id):
         chat = self.get(chat_id)
