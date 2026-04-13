@@ -27,4 +27,4 @@ class Summary(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    chat = relationship("chat", backref="summaries")
+    chat = relationship("Chat", backref="summaries")

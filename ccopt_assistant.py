@@ -4,7 +4,9 @@ import json
 import logging
 import decimal
 from pathlib import Path
-
+from database.session import SessionLocal
+from services.chat_service import ChatService
+from services.message_service import MessageService
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -93,7 +95,7 @@ def df_to_records(df: pd.DataFrame):
     """
     if df is None or df.empty:
         return []
-    safe = df.applymap(_json_safe_value)
+    safe = df.map(_json_safe_value)
     return safe.to_dict(orient="records")
 
 
@@ -103,12 +105,11 @@ def limit_records(records: list[dict], max_records: int) -> list[dict]:
     return records[:max_records]
 
 
-
-
 def _read_csv(table_name: str) -> pd.DataFrame:
     path = DATA_DIR / table_name
     if not path.exists():
         raise FileNotFoundError(f"CSV not found: {path}")
+    print(pd.DataFrame)
     return pd.read_csv(path)
 
 
@@ -166,13 +167,6 @@ def get_client() -> OpenAI:
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required (env or local_settings.json).")
     return OpenAI(api_key=api_key, timeout=OPENAI_TIMEOUT_S)
-
-
-def create_thread_if_needed(client: OpenAI, thread_id: str | None) -> str:
-    if thread_id:
-        return thread_id
-    thread = client.beta.threads.create()
-    return thread.id
 
 
 def run_and_wait(client: OpenAI, thread_id: str) -> None:
@@ -247,11 +241,21 @@ def health():
 
 
 @app.get("/threads/<thread_id>/messages")
-def thread_messages(thread_id: str):
+def thread_messages(thread_id):
     try:
-        client = get_client()
-        messages = get_thread_messages(client, thread_id, limit=100)
-        return jsonify({"ok": True, "thread_id": thread_id, "messages": messages})
+        db = SessionLocal()
+        message_instance = MessageService(db)
+
+        messages = message_instance.get_recent(thread_id, limit=100)
+        messages_payload = [
+            {
+                "role": m.role,
+                "content": m.content,
+                "created_at": m.created_at.isoformat()
+            }
+            for m in messages
+        ]
+        return jsonify({"ok": True, "thread_id": thread_id, "messages": messages_payload})
     except Exception as e:
         logging.exception("Error in /threads/<thread_id>/messages")
         return jsonify({"ok": False, "error": str(e)}), 500
@@ -260,8 +264,9 @@ def thread_messages(thread_id: str):
 @app.delete("/threads/<thread_id>")
 def delete_thread(thread_id: str):
     try:
-        client = get_client()
-        client.beta.threads.delete(thread_id)
+        db = SessionLocal()
+        chat_service = ChatService(db)
+        chat_service.delete(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id})
     except Exception as e:
         logging.exception("Error in DELETE /threads/<thread_id>")
@@ -293,6 +298,7 @@ def analyze():
       "datasets": {...}
     }
     """
+    db = SessionLocal()
     data = request.get_json(force=True) or {}
 
     start_date = data.get("start_date")
@@ -303,7 +309,7 @@ def analyze():
     sla3 = data.get("sla3")
     interval = data.get("interval", 1440)  # default: daily
     question = data.get("question", "give overview of agents and queues")
-    thread_id = (data.get("thread_id") or "").strip() or None
+    chat_id = (data.get("thread_id") or "").strip() or None
 
     if not start_date or not end_date or not workgroup:
         return jsonify({"ok": False, "error": "start_date, end_date, workgroup are required"}), 400
@@ -318,7 +324,7 @@ def analyze():
             start_date=start_date,
             end_date=end_date
         )
-
+        print(df_intervals)
         intervals_records = df_to_records(df_intervals)
         prod_records = df_to_records(df_prod)
         datasets = {
@@ -344,50 +350,63 @@ def analyze():
             },
         }
 
+        chat_instance = ChatService(db)
         client = get_client()
-        thread_id = create_thread_if_needed(client, thread_id)
+        chat_id = chat_instance.get_or_create(chat_id)
 
         prompt_text = (
-            "DATASETS_JSON:\n"
-            + json.dumps(datasets, ensure_ascii=False, separators=(",", ":"))
-            + "\n\n"
-            + "Data transmission complete. You must analyze the provided DATASETS_JSON above to answer.\n"
-            + "DATASETS_JSON contains only two CSV tables from datatables: Interactions and UserStatus.\n"
-            + "Do not claim you cannot process the data or JSON.\n"
-            + "Do not ask to upload or preprocess data; use what is provided.\n"
-            + "Be specific: reference fields, counts, and dates when relevant.\n\n"
-            + "Respond in Markdown. Use clear structure with headings, lists, or tables when helpful.\n\n"
-            + "USER_QUESTION:\n"
-            + str(question)
+                "DATASETS_JSON:\n"
+                + json.dumps(datasets, ensure_ascii=False, separators=(",", ":"))
+                + "\n\n"
+                + "Data transmission complete. You must analyze the provided DATASETS_JSON above to answer.\n"
+                + "DATASETS_JSON contains only two CSV tables from datatables: Interactions and UserStatus.\n"
+                + "Do not claim you cannot process the data or JSON.\n"
+                + "Do not ask to upload or preprocess data; use what is provided.\n"
+                + "Be specific: reference fields, counts, and dates when relevant.\n\n"
+                + "Respond in Markdown. Use clear structure with headings, lists, or tables when helpful.\n\n"
+                + "USER_QUESTION:\n"
+                + str(question)
         )
 
         # Put data + question into the thread. We keep it simple: one message.
-        client.beta.threads.messages.create(
-            thread_id=thread_id,
-            role="user",
-            content=prompt_text
+        message_instance = MessageService(db)
+        message_instance.create(chat_id=chat_id, role="user", content=prompt_text)
+
+        response = client.responses.create(
+            model="gpt-4.1",
+            input=[
+                {"role": "system", "content": "You are a data analyst"},
+                {"role": "user", "content": prompt_text}
+            ]
         )
 
-        run_and_wait(client, thread_id)
-        answer = get_latest_assistant_text(client, thread_id)
-        messages = get_thread_messages(client, thread_id, limit=100)
-
+        answer = response.output[0].content[0].text
+        message_instance.create(chat_id, "assistant", answer)
+        messages = message_instance.get_all(chat_id)
+        messages_payload = [
+            {
+                "role": m.role,
+                "content": m.content,
+                "created_at": m.created_at.isoformat()
+            }
+            for m in messages
+        ]
         return jsonify({
             "ok": True,
-            "thread_id": thread_id,
+            "thread_id": chat_id,
             "assistant_id": ASSISTANT_ID,
             "analysis": answer,
             "prompt_text": prompt_text,
             "datasets": datasets,
             "dataset_meta": dataset_meta,
-            "messages": messages
+            "messages": messages_payload
         })
 
     except Exception as e:
         logging.exception("Error in /analyze")
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
+    finally:
+        db.close()
 
 
 @app.post("/chat")
@@ -402,27 +421,33 @@ def chat():
     }
     """
     data = request.get_json(force=True) or {}
-    thread_id = (data.get("thread_id") or "").strip()
+    chat_id = (data.get("thread_id") or "").strip()
     message = data.get("message")
+    print(message)
 
-    if not thread_id or not message:
+    if not chat_id or not message:
         return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
 
     try:
         client = get_client()
-        client.beta.threads.messages.create(
-            thread_id=thread_id,
-            role="user",
-            content=str(message)
-        )
 
-        run_and_wait(client, thread_id)
-        answer = get_latest_assistant_text(client, thread_id)
-        messages = get_thread_messages(client, thread_id, limit=100)
+        response = client.responses.create(
+            model="gpt-4.1",
+            input=[
+                {"role": "system", "content": "You are a data analyst"},
+                {"role": "user", "content": message}
+            ]
+        )
+        answer = response.output[0].content[0].text
+        db = SessionLocal()
+        message_instance = MessageService(db)
+        message_instance.create(chat_id=chat_id, role="user", content=message)
+        message_instance.create(chat_id, "assistant", answer)
+        messages = message_instance.get_recent(chat_id, 100)
 
         return jsonify({
             "ok": True,
-            "thread_id": thread_id,
+            "thread_id": chat_id,
             "assistant_id": ASSISTANT_ID,
             "answer": answer,
             "messages": messages
@@ -431,8 +456,8 @@ def chat():
     except Exception as e:
         logging.exception("Error in /chat")
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":

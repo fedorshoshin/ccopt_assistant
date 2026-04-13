@@ -1,7 +1,11 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from dotenv import load_dotenv
+import os
 
-engine = create_engine("postgresql://root:password@127.0.0.1:5432/ccopt_assistant", echo=True)
+load_dotenv()
+
+engine = create_engine(os.getenv('DATABASE_URL'), echo=True)
 
 SessionLocal = sessionmaker(
     autocommit=False,

@@ -13,7 +13,6 @@ from flask_wtf import FlaskForm
 from wtforms import StringField, DecimalField, HiddenField, SubmitField
 from wtforms.validators import DataRequired, ValidationError, Optional
 
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
 app = Flask(__name__)
@@ -42,6 +41,7 @@ def get_setting(name: str, default=None):
         return LOCAL_SETTINGS[name]
     return os.getenv(name, default)
 
+
 # You can override via env var for production usage
 app.config["SECRET_KEY"] = get_setting("GUI_SECRET_KEY", "dev_secret_key_change_me")
 
@@ -56,7 +56,6 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
 # Disable CSRF Protection for development/debugging purposes (keep as in original)
 app.config["WTF_CSRF_ENABLED"] = False
-
 
 API_BASE_URL = str(get_setting("CCOPT_API_BASE_URL", "http://localhost:5000")).rstrip("/")
 DATA_DIR = Path(__file__).resolve().parent / "datatables"
@@ -114,6 +113,10 @@ def _normalize_markdown_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", cleaned)
 
 
+# --------------------------------
+# API's
+# --------------------------------
+
 def call_analyze_api(payload: dict) -> dict:
     url = f"{API_BASE_URL}/analyze"
     resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=180)
@@ -142,6 +145,9 @@ def call_delete_thread_api(thread_id: str) -> dict:
     return resp.json()
 
 
+# --------------------------------
+# API's
+# --------------------------------
 def _extract_user_question(text: str) -> str:
     marker = "USER_QUESTION:"
     if marker not in (text or ""):
@@ -156,11 +162,11 @@ def normalize_messages(messages: list[dict]) -> list[dict]:
         if m.get("role") == "user":
             out.append({
                 **m,
-                "text": _extract_user_question(m.get("text", "")),
+                "text": _extract_user_question(m.get("content", "")),
                 "html": None,
             })
         else:
-            text = _normalize_markdown_text(m.get("text", ""))
+            text = _normalize_markdown_text(m.get("content", ""))
             out.append({
                 **m,
                 "text": text,
@@ -375,8 +381,6 @@ def _region_route(template_name: str):
     )
 
 
-
-
 @app.post("/delete_thread")
 def delete_thread():
     data = request.get_json(force=True) or {}
@@ -391,6 +395,7 @@ def delete_thread():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# <editor-fold desc="locales">
 @app.route("/index_il", methods=["GET", "POST"])
 def index_il():
     return _region_route("index_il.html")
@@ -411,6 +416,8 @@ def index_uk():
     return _region_route("index_uk.html")
 
 
+# </editor-fold>
+
 if __name__ == "__main__":
     # Optional HTTPS (same as old GUI). If not provided, runs HTTP.
     cert = os.getenv("GUI_SSL_CERT")
@@ -423,5 +430,3 @@ if __name__ == "__main__":
         app.run(ssl_context=(cert, key), debug=True, port=port, host=host)
     else:
         app.run(debug=True, port=port, host=host)
-
-
