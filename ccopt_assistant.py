@@ -178,7 +178,6 @@ def get_messages(chat_id, limit=100):
         {
             "role": m.role,
             "content": m.content,
-            "created_at": m.created_at.isoformat()
         }
         for m in messages
     ]
@@ -341,19 +340,19 @@ def analyze():
         )
 
         # Put data + question into the thread. We keep it simple: one message.
-        create_message(chat_id=chat_id, role="user", content=prompt_text)
-
+        messages = get_messages(chat_id=chat_id, limit=20)
+        messages.append({
+            "role": "user",
+            "content": prompt_text,
+        })
         response = client.responses.create(
             model="gpt-4.1",
-            input=[
-                {"role": "system", "content": "You are a data analyst"},
-                {"role": "user", "content": prompt_text}
-            ]
+            input=messages
         )
 
-        answer = response.output[0].content[0].text
-        create_message(chat_id, "assistant", answer)
-        messages = get_messages(chat_id, 100)
+        answer = response.output_text
+        create_message(chat_id=chat_id, role="user", content=prompt_text)
+        create_message(chat_id=chat_id, role="assistant", content=answer)
 
         return jsonify({
             "ok": True,
@@ -385,28 +384,24 @@ def chat():
     data = request.get_json(force=True) or {}
     chat_id = (data.get("thread_id") or "").strip()
     message = data.get("message")
-    print(message)
 
     if not chat_id or not message:
         return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
 
     try:
         client = get_client()
-
+        messages = get_messages(chat_id=chat_id, limit=20)
+        messages.append({
+            "role": "user",
+            "content": message,
+        })
         response = client.responses.create(
             model="gpt-4.1",
-            input=[
-                {"role": "system", "content": "You are a data analyst"},
-                {"role": "user", "content": message}
-            ]
+            input=messages
         )
-        answer = response.output[0].content[0].text
-        db = SessionLocal()
-        message_instance = MessageService(db)
-        message_instance.create(chat_id=chat_id, role="user", content=message)
-        message_instance.create(chat_id, "assistant", answer)
-        messages = message_instance.get_recent(chat_id, 100)
-
+        answer = response.output_text
+        create_message(chat_id=chat_id, role="user", content=message)
+        create_message(chat_id=chat_id, role="assistant", content=answer)
         return jsonify({
             "ok": True,
             "thread_id": chat_id,
