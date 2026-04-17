@@ -19,6 +19,10 @@ class MessageService:
         self.db.commit()
         return msg
 
+    def get_count(self, chat_id):
+        count = self.db.query(Message).filter_by(chat_id=chat_id).count()
+        return count
+
     def get_recent(self, chat_id, limit=20):
         messages = (
             self.db.query(Message)

@@ -7,6 +7,7 @@ from pathlib import Path
 from database.session import SessionLocal
 from services.chat_service import ChatService
 from services.message_service import MessageService
+from services.summary_service import SummaryService
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -214,6 +215,24 @@ def create_message(chat_id, role, content):
     return message
 
 
+def summarize(chat_id):
+    db = SessionLocal()
+    message_service = MessageService(db)
+    if (message_service.get_count(chat_id) % 10) != 0:
+        return
+    messages = message_service.get_recent(chat_id, 20)
+    summary_service = SummaryService(db, get_client())
+    summary_service.update_summary(chat_id, messages)
+    db.close()
+
+
+def get_summary(chat_id):
+    db = SessionLocal()
+    summary_service = SummaryService(db, get_client())
+    summary = summary_service.get(chat_id)
+    return summary
+
+
 # ----------------------------
 # API
 # ----------------------------
@@ -338,6 +357,7 @@ def analyze():
                 + "USER_QUESTION:\n"
                 + str(question)
         )
+        summary = get_summary(chat_id)
 
         # Put data + question into the thread. We keep it simple: one message.
         messages = get_messages(chat_id=chat_id, limit=20)
@@ -345,14 +365,20 @@ def analyze():
             "role": "user",
             "content": prompt_text,
         })
+        if summary:
+            messages.append({
+                "role": "system",
+                "content": summary,
+            })
         response = client.responses.create(
             model="gpt-4.1",
             input=messages
         )
-
         answer = response.output_text
         create_message(chat_id=chat_id, role="user", content=prompt_text)
         create_message(chat_id=chat_id, role="assistant", content=answer)
+
+        summarize(chat_id=chat_id)
 
         return jsonify({
             "ok": True,
@@ -384,7 +410,7 @@ def chat():
     data = request.get_json(force=True) or {}
     chat_id = (data.get("thread_id") or "").strip()
     message = data.get("message")
-
+    summary = get_summary(chat_id)
     if not chat_id or not message:
         return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
 
@@ -395,6 +421,12 @@ def chat():
             "role": "user",
             "content": message,
         })
+        if summary:
+            messages.append({
+                "role": "system",
+                "content": summary,
+            })
+
         response = client.responses.create(
             model="gpt-4.1",
             input=messages
@@ -402,6 +434,8 @@ def chat():
         answer = response.output_text
         create_message(chat_id=chat_id, role="user", content=message)
         create_message(chat_id=chat_id, role="assistant", content=answer)
+        summarize(chat_id=chat_id)
+
         return jsonify({
             "ok": True,
             "thread_id": chat_id,
@@ -409,7 +443,6 @@ def chat():
             "answer": answer,
             "messages": messages
         })
-
     except Exception as e:
         logging.exception("Error in /chat")
         return jsonify({"ok": False, "error": str(e)}), 500
