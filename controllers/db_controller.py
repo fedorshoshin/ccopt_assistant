@@ -55,13 +55,13 @@ def summarize(chat_id, client):
     if (message_service.get_count(chat_id) % 10) != 0:
         return
     messages = message_service.get_recent(chat_id, 20)
-    summary_service = SummaryService(db, client)
-    summary_service.update_summary(chat_id, messages)
+    summary_service = SummaryService(db)
+    summary_service.update_summary(chat_id, client, messages)
     db.close()
 
 
-def get_summary(chat_id, client):
+def get_summary(chat_id):
     db = SessionLocal()
-    summary_service = SummaryService(db, client)
+    summary_service = SummaryService(db)
     summary = summary_service.get(chat_id)
     return summary

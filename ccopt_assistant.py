@@ -3,8 +3,8 @@ import json
 import logging
 import decimal
 from pathlib import Path
-from controllers.db_controller import get_or_create_chat, delete_chat, create_message, get_messages, get_summary, \
-    summarize
+from controllers import context_builder
+from controllers import db_controller
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -183,7 +183,7 @@ def health():
 @app.get("/threads/<thread_id>/messages")
 def thread_messages(thread_id):
     try:
-        messages = get_messages(thread_id)
+        messages = db_controller.get_messages(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id, "messages": messages})
     except Exception as e:
         logging.exception("Error in /threads/<thread_id>/messages")
@@ -193,7 +193,7 @@ def thread_messages(thread_id):
 @app.delete("/threads/<thread_id>")
 def delete_thread(thread_id: str):
     try:
-        delete_chat(thread_id)
+        db_controller.delete_chat(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id})
     except Exception as e:
         logging.exception("Error in DELETE /threads/<thread_id>")
@@ -236,7 +236,7 @@ def analyze():
     interval = data.get("interval", 1440)  # default: daily
     question = data.get("question", "give overview of agents and queues")
     chat_id = (data.get("thread_id") or "").strip() or None
-    chat_id = get_or_create_chat(chat_id)
+    chat_id = db_controller.get_or_create_chat(chat_id)
     if not start_date or not end_date or not workgroup:
         return jsonify({"ok": False, "error": "start_date, end_date, workgroup are required"}), 400
 
@@ -277,52 +277,27 @@ def analyze():
         }
 
         client = get_client()
-
-        prompt_text = (
-                "DATASETS_JSON:\n"
-                + json.dumps(datasets, ensure_ascii=False, separators=(",", ":"))
-                + "\n\n"
-                + "Data transmission complete. You must analyze the provided DATASETS_JSON above to answer.\n"
-                + "DATASETS_JSON contains only two CSV tables from datatables: Interactions and UserStatus.\n"
-                + "Do not claim you cannot process the data or JSON.\n"
-                + "Do not ask to upload or preprocess data; use what is provided.\n"
-                + "Be specific: reference fields, counts, and dates when relevant.\n\n"
-                + "Respond in Markdown. Use clear structure with headings, lists, or tables when helpful.\n\n"
-                + "USER_QUESTION:\n"
-                + str(question)
-        )
-        summary = get_summary(chat_id, client=client)
-
         # Put data + question into the thread. We keep it simple: one message.
-        messages = get_messages(chat_id=chat_id, limit=20)
-        messages.append({
-            "role": "user",
-            "content": prompt_text,
-        })
-        if summary:
-            messages.append({
-                "role": "system",
-                "content": summary,
-            })
+        user_prompt = context_builder.build_analysis(chat_id, datasets, question)
         response = client.responses.create(
             model="gpt-4.1",
-            input=messages
+            input=user_prompt
         )
         answer = response.output_text
-        create_message(chat_id=chat_id, role="user", content=prompt_text)
-        create_message(chat_id=chat_id, role="assistant", content=answer)
+        db_controller.create_message(chat_id=chat_id, role="user", content=question)
+        db_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
 
-        summarize(chat_id=chat_id, client=client)
+        db_controller.summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,
             "thread_id": chat_id,
             "assistant_id": ASSISTANT_ID,
             "analysis": answer,
-            "prompt_text": prompt_text,
+            "prompt_text": question,
             "datasets": datasets,
             "dataset_meta": dataset_meta,
-            "messages": messages,
+            "messages": user_prompt,
         })
 
     except Exception as e:
@@ -349,8 +324,8 @@ def chat():
 
     try:
         client = get_client()
-        summary = get_summary(chat_id, client=client)
-        messages = get_messages(chat_id=chat_id, limit=20)
+        summary = db_controller.get_summary(chat_id)
+        messages = db_controller.get_messages(chat_id=chat_id, limit=20)
         messages.append({
             "role": "user",
             "content": message,
@@ -366,9 +341,9 @@ def chat():
             input=messages
         )
         answer = response.output_text
-        create_message(chat_id=chat_id, role="user", content=message)
-        create_message(chat_id=chat_id, role="assistant", content=answer)
-        summarize(chat_id=chat_id, client=client)
+        db_controller.create_message(chat_id=chat_id, role="user", content=message)
+        db_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
+        db_controller.summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,

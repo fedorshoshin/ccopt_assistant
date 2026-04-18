@@ -3,9 +3,8 @@ from database.models.summary import Summary
 
 class SummaryService:
 
-    def __init__(self, db, client):
+    def __init__(self, db):
         self.db = db
-        self.client = client
 
     def get(self, chat_id):
         summary = self.db.query(Summary).filter_by(chat_id=chat_id).first()
@@ -27,7 +26,7 @@ class SummaryService:
         self.db.commit()
         return summary
 
-    def build_summary(self, messages, existing_summary=None):
+    def build_summary(self, messages, client, existing_summary=None):
         text_block = "\n".join([
             f"{m.role.upper()}: {m.content}"
             for m in messages
@@ -61,17 +60,17 @@ class SummaryService:
         Updated summary only. No explanations.
         """
 
-        response = self.client.responses.create(
+        response = client.responses.create(
             model="gpt-4.1-mini",
             input=prompt
         )
 
         return response.output_text
 
-    def update_summary(self, chat_id, messages):
+    def update_summary(self, chat_id, client, messages):
         existing = self.get(chat_id)
         existing_text = existing.content if existing else None
 
-        new_summary = self.build_summary(messages, existing_text)
+        new_summary = self.build_summary(messages, client, existing_text)
 
         return self.upsert(chat_id, new_summary)
