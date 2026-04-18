@@ -1,13 +1,10 @@
 import os
-import time
 import json
 import logging
 import decimal
 from pathlib import Path
-from database.session import SessionLocal
-from services.chat_service import ChatService
-from services.message_service import MessageService
-from services.summary_service import SummaryService
+from controllers.db_controller import get_or_create_chat, delete_chat, create_message, get_messages, get_summary, \
+    summarize
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -170,69 +167,6 @@ def get_client() -> OpenAI:
     return OpenAI(api_key=api_key, timeout=OPENAI_TIMEOUT_S)
 
 
-def get_messages(chat_id, limit=100):
-    db = SessionLocal()
-    message_instance = MessageService(db)
-
-    messages = message_instance.get_recent(chat_id, limit=limit)
-    messages_payload = [
-        {
-            "role": m.role,
-            "content": m.content,
-        }
-        for m in messages
-    ]
-    db.close()
-    return messages_payload
-
-
-def delete_chat(chat_id):
-    db = SessionLocal()
-    chat_service = ChatService(db)
-    chat_service.delete(chat_id)
-    db.close()
-
-
-def get_or_create_chat(chat_id):
-    db = SessionLocal()
-    chat_service = ChatService(db)
-
-    chat_object = chat_service.get(chat_id)
-
-    if chat_object is None:
-        chat_object = chat_service.create()
-
-    chat_id = str(chat_object.id)
-    db.close()
-    return chat_id
-
-
-def create_message(chat_id, role, content):
-    db = SessionLocal()
-    message_service = MessageService(db)
-    message = message_service.create(chat_id, role, content)
-    db.close()
-    return message
-
-
-def summarize(chat_id):
-    db = SessionLocal()
-    message_service = MessageService(db)
-    if (message_service.get_count(chat_id) % 10) != 0:
-        return
-    messages = message_service.get_recent(chat_id, 20)
-    summary_service = SummaryService(db, get_client())
-    summary_service.update_summary(chat_id, messages)
-    db.close()
-
-
-def get_summary(chat_id):
-    db = SessionLocal()
-    summary_service = SummaryService(db, get_client())
-    summary = summary_service.get(chat_id)
-    return summary
-
-
 # ----------------------------
 # API
 # ----------------------------
@@ -357,7 +291,7 @@ def analyze():
                 + "USER_QUESTION:\n"
                 + str(question)
         )
-        summary = get_summary(chat_id)
+        summary = get_summary(chat_id, client=client)
 
         # Put data + question into the thread. We keep it simple: one message.
         messages = get_messages(chat_id=chat_id, limit=20)
@@ -378,7 +312,7 @@ def analyze():
         create_message(chat_id=chat_id, role="user", content=prompt_text)
         create_message(chat_id=chat_id, role="assistant", content=answer)
 
-        summarize(chat_id=chat_id)
+        summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,
@@ -410,12 +344,12 @@ def chat():
     data = request.get_json(force=True) or {}
     chat_id = (data.get("thread_id") or "").strip()
     message = data.get("message")
-    summary = get_summary(chat_id)
     if not chat_id or not message:
         return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
 
     try:
         client = get_client()
+        summary = get_summary(chat_id, client=client)
         messages = get_messages(chat_id=chat_id, limit=20)
         messages.append({
             "role": "user",
@@ -434,7 +368,7 @@ def chat():
         answer = response.output_text
         create_message(chat_id=chat_id, role="user", content=message)
         create_message(chat_id=chat_id, role="assistant", content=answer)
-        summarize(chat_id=chat_id)
+        summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,
