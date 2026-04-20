@@ -1,8 +1,8 @@
+from services import message_service
 from services.chat_service import ChatService
 from services.message_service import MessageService
 from services.summary_service import SummaryService
 from database.session import SessionLocal
-import context_builder
 
 
 def get_messages(chat_id, limit=100):
@@ -50,19 +50,16 @@ def create_message(chat_id, role, content):
     return message
 
 
-def summarize(chat_id, client):
+def count_messages(chat_id):
     db = SessionLocal()
     message_service = MessageService(db)
-    if (message_service.get_count(chat_id) % 20) != 0:
-        return
-    prompt = context_builder.build_summary(chat_id)
-    response = client.responses.create(
-        model="gpt-4.1",
-        input=prompt
-    )
-    new_summary = response.output_text
+    return message_service.get_count(chat_id)
+
+
+def create_or_update_summary(chat_id, content):
+    db = SessionLocal()
     summary_service = SummaryService(db)
-    summary_service.create_or_update(chat_id, new_summary)
+    summary_service.create_or_update(chat_id, content)
     db.close()
 
 

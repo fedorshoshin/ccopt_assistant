@@ -2,10 +2,10 @@ import os
 import json
 import logging
 import decimal
-from http.client import responses
 from pathlib import Path
 from controllers import context_builder
 from controllers import data_controller
+from controllers import summarizer
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -288,7 +288,7 @@ def analyze():
         data_controller.create_message(chat_id=chat_id, role="user", content=question)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
 
-        data_controller.summarize(chat_id=chat_id, client=client)
+        summarizer.summarize(chat_id, client)
 
         return jsonify({
             "ok": True,
@@ -333,7 +333,7 @@ def chat():
         answer = response.output_text
         data_controller.create_message(chat_id=chat_id, role="user", content=message)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
-        data_controller.summarize(chat_id=chat_id, client=client)
+        summarizer.summarize(chat_id, client)
         return jsonify({
             "ok": True,
             "thread_id": chat_id,

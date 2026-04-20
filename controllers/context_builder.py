@@ -1,6 +1,7 @@
 import json
 
 from .data_controller import get_messages, get_summary
+from .message_filter import find_relevant
 
 
 def build_analysis(chat_id, datasets, user_input):
@@ -18,7 +19,8 @@ def build_analysis(chat_id, datasets, user_input):
             + str(user_input)
     )
     summary = get_summary(chat_id)
-    messages = get_messages(chat_id=chat_id, limit=20)
+    messages = find_relevant(chat_id, user_input)
+
     messages.append({
         "role": "user",
         "content": prompt_text,
@@ -33,7 +35,8 @@ def build_analysis(chat_id, datasets, user_input):
 
 def build_chat(chat_id, user_input):
     summary = get_summary(chat_id)
-    messages = get_messages(chat_id=chat_id, limit=20)
+    messages = find_relevant(chat_id, user_input)
+
     messages.append({
         "role": "user",
         "content": user_input,
