@@ -1,4 +1,5 @@
 import json
+
 from .data_controller import get_messages, get_summary
 
 
@@ -21,6 +22,21 @@ def build_analysis(chat_id, datasets, user_input):
     messages.append({
         "role": "user",
         "content": prompt_text,
+    })
+    if summary:
+        messages.append({
+            "role": "system",
+            "content": summary,
+        })
+    return messages
+
+
+def build_chat(chat_id, user_input):
+    summary = get_summary(chat_id)
+    messages = get_messages(chat_id=chat_id, limit=20)
+    messages.append({
+        "role": "user",
+        "content": user_input,
     })
     if summary:
         messages.append({

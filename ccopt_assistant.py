@@ -2,6 +2,7 @@ import os
 import json
 import logging
 import decimal
+from http.client import responses
 from pathlib import Path
 from controllers import context_builder
 from controllers import data_controller
@@ -297,7 +298,7 @@ def analyze():
             "prompt_text": question,
             "datasets": datasets,
             "dataset_meta": dataset_meta,
-            "messages": user_prompt,
+            "messages": None
         })
 
     except Exception as e:
@@ -324,33 +325,21 @@ def chat():
 
     try:
         client = get_client()
-        summary = data_controller.get_summary(chat_id)
-        messages = data_controller.get_messages(chat_id=chat_id, limit=20)
-        messages.append({
-            "role": "user",
-            "content": message,
-        })
-        if summary:
-            messages.append({
-                "role": "system",
-                "content": summary,
-            })
-
+        prompt = context_builder.build_chat(chat_id, message)
         response = client.responses.create(
             model="gpt-4.1",
-            input=messages
+            input=prompt
         )
         answer = response.output_text
         data_controller.create_message(chat_id=chat_id, role="user", content=message)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
         data_controller.summarize(chat_id=chat_id, client=client)
-
         return jsonify({
             "ok": True,
             "thread_id": chat_id,
             "assistant_id": ASSISTANT_ID,
             "answer": answer,
-            "messages": messages
+            "messages": None
         })
     except Exception as e:
         logging.exception("Error in /chat")
