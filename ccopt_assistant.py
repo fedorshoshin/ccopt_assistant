@@ -4,7 +4,7 @@ import logging
 import decimal
 from pathlib import Path
 from controllers import context_builder
-from controllers import db_controller
+from controllers import data_controller
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -183,7 +183,7 @@ def health():
 @app.get("/threads/<thread_id>/messages")
 def thread_messages(thread_id):
     try:
-        messages = db_controller.get_messages(thread_id)
+        messages = data_controller.get_messages(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id, "messages": messages})
     except Exception as e:
         logging.exception("Error in /threads/<thread_id>/messages")
@@ -193,7 +193,7 @@ def thread_messages(thread_id):
 @app.delete("/threads/<thread_id>")
 def delete_thread(thread_id: str):
     try:
-        db_controller.delete_chat(thread_id)
+        data_controller.delete_chat(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id})
     except Exception as e:
         logging.exception("Error in DELETE /threads/<thread_id>")
@@ -236,7 +236,7 @@ def analyze():
     interval = data.get("interval", 1440)  # default: daily
     question = data.get("question", "give overview of agents and queues")
     chat_id = (data.get("thread_id") or "").strip() or None
-    chat_id = db_controller.get_or_create_chat(chat_id)
+    chat_id = data_controller.get_or_create_chat(chat_id)
     if not start_date or not end_date or not workgroup:
         return jsonify({"ok": False, "error": "start_date, end_date, workgroup are required"}), 400
 
@@ -284,10 +284,10 @@ def analyze():
             input=user_prompt
         )
         answer = response.output_text
-        db_controller.create_message(chat_id=chat_id, role="user", content=question)
-        db_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
+        data_controller.create_message(chat_id=chat_id, role="user", content=question)
+        data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
 
-        db_controller.summarize(chat_id=chat_id, client=client)
+        data_controller.summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,
@@ -324,8 +324,8 @@ def chat():
 
     try:
         client = get_client()
-        summary = db_controller.get_summary(chat_id)
-        messages = db_controller.get_messages(chat_id=chat_id, limit=20)
+        summary = data_controller.get_summary(chat_id)
+        messages = data_controller.get_messages(chat_id=chat_id, limit=20)
         messages.append({
             "role": "user",
             "content": message,
@@ -341,9 +341,9 @@ def chat():
             input=messages
         )
         answer = response.output_text
-        db_controller.create_message(chat_id=chat_id, role="user", content=message)
-        db_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
-        db_controller.summarize(chat_id=chat_id, client=client)
+        data_controller.create_message(chat_id=chat_id, role="user", content=message)
+        data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
+        data_controller.summarize(chat_id=chat_id, client=client)
 
         return jsonify({
             "ok": True,
