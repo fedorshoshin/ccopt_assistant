@@ -1,4 +1,3 @@
-from services import message_service
 from services.chat_service import ChatService
 from services.message_service import MessageService
 from services.summary_service import SummaryService
@@ -7,9 +6,9 @@ from database.session import SessionLocal
 
 def get_messages(chat_id, limit=100):
     db = SessionLocal()
-    message_instance = MessageService(db)
+    message_service = MessageService(db)
 
-    messages = message_instance.get_recent(chat_id, limit=limit)
+    messages = message_service.get_recent(chat_id, limit=limit)
     messages_payload = [
         {
             "role": m.role,

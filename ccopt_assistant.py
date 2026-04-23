@@ -6,6 +6,7 @@ from pathlib import Path
 from controllers import context_builder
 from controllers import data_controller
 from controllers import summarizer
+from controllers.llm_client import LlmClient
 import pandas as pd
 from flask import Flask, request, jsonify
 
@@ -156,18 +157,6 @@ def load_user_status_csv(start_date: str, end_date: str) -> pd.DataFrame:
 
     return df
 
-
-# ----------------------------
-# OpenAI helpers (Assistants)
-# ----------------------------
-def get_client() -> OpenAI:
-    # Reads OPENAI_API_KEY from env (OpenAI SDK handles it)
-    api_key = get_setting("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is required (env or local_settings.json).")
-    return OpenAI(api_key=api_key, timeout=OPENAI_TIMEOUT_S)
-
-
 # ----------------------------
 # API
 # ----------------------------
@@ -277,18 +266,12 @@ def analyze():
             },
         }
 
-        client = get_client()
-        # Put data + question into the thread. We keep it simple: one message.
-        user_prompt = context_builder.build_analysis(chat_id, datasets, question)
-        response = client.responses.create(
-            model="gpt-4.1",
-            input=user_prompt
-        )
-        answer = response.output_text
+        client = LlmClient()
+        answer = client.analyze(chat_id=chat_id, user_input=question, datasets=datasets)
         data_controller.create_message(chat_id=chat_id, role="user", content=question)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
 
-        summarizer.summarize(chat_id, client)
+        summarizer.summarize(chat_id)
 
         return jsonify({
             "ok": True,
@@ -324,16 +307,11 @@ def chat():
         return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
 
     try:
-        client = get_client()
-        prompt = context_builder.build_chat(chat_id, message)
-        response = client.responses.create(
-            model="gpt-4.1",
-            input=prompt
-        )
-        answer = response.output_text
+        client = LlmClient()
+        answer = client.chat(chat_id=chat_id, user_input=message)
         data_controller.create_message(chat_id=chat_id, role="user", content=message)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
-        summarizer.summarize(chat_id, client)
+        summarizer.summarize(chat_id)
         return jsonify({
             "ok": True,
             "thread_id": chat_id,

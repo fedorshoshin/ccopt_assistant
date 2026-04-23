@@ -53,7 +53,7 @@ def build_summary(chat_id):
     existing_summary = get_summary(chat_id)
     messages = get_messages(chat_id=chat_id, limit=20)
     text_block = "\n".join([
-        f"{m.role.upper()}: {m.content}"
+        f"{m['role'].upper()}: {m['content']}"
         for m in messages
     ])
     prompt = f"""
