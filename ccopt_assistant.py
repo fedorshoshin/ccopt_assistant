@@ -157,6 +157,7 @@ def load_user_status_csv(start_date: str, end_date: str) -> pd.DataFrame:
 
     return df
 
+
 # ----------------------------
 # API
 # ----------------------------
