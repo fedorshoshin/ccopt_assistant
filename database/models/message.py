@@ -29,4 +29,4 @@ class Message(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
-    chat = relationship("Chat", backref="messages", cascade="all, delete-orphan")
+    chat = relationship("Chat", back_populates="messages")
