@@ -2,3 +2,10 @@
 .venv
 local_settings.json
 tests
+# client / sensitive data
+datatables/
+
+# build + IDE junk
+__pycache__/
+*.pyc
+.idea/
