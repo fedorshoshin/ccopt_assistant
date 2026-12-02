@@ -115,6 +115,36 @@ class GuiCsrfTest(unittest.TestCase):
         self.assertNotIn("Secure", cookie)  # plain HTTP unless GUI_HTTPS=1
 
 
+class MarkdownTest(unittest.TestCase):
+    """LLM-style markdown that Python-Markdown would otherwise mangle."""
+
+    def render(self, text):
+        return gui._markdown_to_html(gui._normalize_markdown_text(text))
+
+    def test_list_right_after_a_heading_line(self):
+        html = self.render("**Overall:**\n- 20s SLA: 70.4%\n- 60s SLA: 73.1%")
+        self.assertIn("<ul>\n<li>20s SLA: 70.4%</li>", html)
+
+    def test_list_ends_without_blank_line(self):
+        html = self.render("- one\n- two\n**Next:**\n1. first\n2. second")
+        self.assertIn("<p><strong>Next:</strong></p>", html)
+        self.assertIn("<ol>", html)
+
+    def test_two_space_nesting(self):
+        self.assertIn("<li>parent<ul>\n<li>child</li>", self.render("- parent\n  - child"))
+
+    def test_indented_bullets_under_a_bold_line_are_a_list_not_code(self):
+        html = self.render("**1. Optimize scheduling:**\n   - Add agents\n   - Use flex shifts")
+        self.assertNotIn("<code>", html)
+        self.assertIn("<li>Add agents</li>", html)
+
+    def test_rule_after_table_and_code_blocks_untouched(self):
+        html = self.render("| A |\n|---|\n| 1 |\n---\n```\n- not a list\n```")
+        self.assertIn("<hr", html)
+        self.assertNotIn("<td>---</td>", html)
+        self.assertIn("<pre><code>- not a list", html)
+
+
 class SecretKeyTest(unittest.TestCase):
     def test_gui_refuses_to_start_without_secret_key(self):
         env = {**os.environ, "GUI_SECRET_KEY": ""}

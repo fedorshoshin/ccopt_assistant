@@ -157,14 +157,54 @@ def get_filter_defaults() -> dict:
 
 
 def _markdown_to_html(md_text: str) -> str:
-    return markdown.markdown(md_text or "", extensions=["tables"])
+    return markdown.markdown(md_text or "", extensions=["tables", "fenced_code", "sane_lists"])
+
+
+_LIST_ITEM = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+")
 
 
 def _normalize_markdown_text(text: str) -> str:
+    """
+    Make typical LLM markdown render the way the model meant it.
+    Python-Markdown is stricter than most renderers: a list only starts or
+    ends at a blank line, and nested items need 4-space indents. Models
+    usually write "**Heading:**" with the list on the next line and indent
+    nested items by 2 spaces, which otherwise renders as one run-on paragraph.
+    """
     cleaned = (text or "").strip()
     if not cleaned:
         return ""
-    return re.sub(r"\n{3,}", "\n\n", cleaned)
+    out, in_code, prev_is_item = [], False, False
+    base = 0  # indent of the current list's top-level items, as the model wrote them
+    for line in cleaned.split("\n"):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            out.append(line)
+            prev_is_item = False
+            continue
+        if in_code:
+            out.append(line)
+            continue
+        item = _LIST_ITEM.match(line)
+        if item:
+            indent = len(item.group(1).expandtabs(4))
+            if not prev_is_item:
+                base = indent  # a new list; it may start indented (e.g. under a bold line)
+            if indent <= base:
+                line = line.lstrip()  # top-level item; indented by itself it would become a code block
+            elif indent - base < 4:
+                line = "    " + line.lstrip()  # 2/3-space nesting -> the 4 spaces Markdown needs
+        indented = line.startswith((" ", "\t"))
+        prev = out[-1] if out else ""
+        if prev.strip():
+            starts_list = item and not prev_is_item and not prev.startswith((" ", "\t"))
+            ends_list = not item and prev_is_item and not indented
+            is_rule = re.fullmatch(r"\s*([-*_])(\s*\1){2,}\s*", line) is not None
+            if starts_list or ends_list or is_rule:
+                out.append("")
+        out.append(line)
+        prev_is_item = bool(item) or (prev_is_item and indented and bool(line.strip()))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
 
 
 # --------------------------------

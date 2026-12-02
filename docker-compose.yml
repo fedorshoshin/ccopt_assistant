@@ -1,5 +1,5 @@
 # docker compose up --build
-#   GUI: http://localhost:5001   API: http://localhost:5000
+#   GUI: http://localhost:5001 (the API is internal to the compose network)
 # Put OPENAI_API_KEY and GUI_SECRET_KEY in .env next to this file.
 # If datatables/ has no CSVs, synthetic demo data is generated on first start.
 
@@ -28,7 +28,7 @@ services:
     volumes:
       - ./datatables:/app/datatables
     expose:
-      - "5000:5000"
+      - "5000"  # reachable by the GUI only; not published to the host
     depends_on:
       db:
         condition: service_healthy

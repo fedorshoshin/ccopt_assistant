@@ -1,15 +1,113 @@
 # CCOpt Assistant
 
-An LLM assistant for contact-centre analytics. Pick a workgroup and a date
-range, ask a question in plain English ("How did we do on service level last
-week, and which agents were overloaded?"), then keep chatting about the
-results.
+**Ask your contact-centre data questions in plain English and get answers
+grounded in every record, not a sample.**
 
-The key design choice: **the model never sees raw rows.** pandas computes the
-KPIs over *every* matching record, and the model gets a compact, documented
-metrics object instead. Answers cover the whole date range, numbers are
-calculated rather than guessed, and the prompt stays small however large the
-tables get.
+Pick a workgroup and a date range, ask "How was service level, and which day
+was the worst?", then keep the conversation going with follow-ups. Behind the
+chat, pandas computes the KPIs and the model explains them. The model never
+does arithmetic on raw rows.
+
+![An answer about Support's service level, with the worst day identified](docs/screenshots/overview.png)
+
+*Real `gpt-4.1` answers on the bundled synthetic data. Every figure in them
+matches the computed metrics; see the [spot check](#does-the-model-get-the-numbers-right).*
+
+## Highlights
+
+- **Answers cover the whole dataset.** KPIs are computed over every matching
+  record, and the prompt stays small no matter how much data is behind it.
+- **Contact-centre metrics:**
+  - service level for up to three SLA thresholds
+  - abandon and answer rates, callback requests
+  - average speed of answer, wait and talk times
+  - a breakdown by day or any interval, and per-agent workload and occupancy
+- **Follow-up questions keep their context.** Each chat stores its metrics, and
+  conversation memory stays small: recent messages, relevant older ones, and a
+  rolling summary.
+- **Realistic demo data out of the box.** A queue simulation generates six weeks
+  of synthetic data with patterns worth finding.
+- **One command to run** with Docker Compose: Postgres, API and web GUI.
+- **A clean chat UI:** dark theme, saved chats as tabs, works on phones.
+- **Hardened GUI:** CSRF protection on every POST, strict session cookies and
+  clear error messages.
+- **35 automated tests** that need no database or API key.
+
+## Why it's built this way
+
+### The model reports numbers; it doesn't calculate them
+
+The first version pasted raw CSV rows into the prompt, and only the first 10
+per table. Answers about a month of data were really about 10 records, and the
+model was doing the arithmetic.
+
+Now `controllers/metrics.py` computes everything with pandas and sends the
+model a compact JSON object:
+- **totals** for incoming and outgoing contacts
+- **a per-interval table**
+- **per-agent stats** from both data sources
+- **plain-language definitions** of each metric
+- **a coverage section** saying how many records are behind it
+
+This makes three things true:
+
+- **Numbers are exact.** The model quotes figures instead of estimating them.
+- **The prompt grows only slowly with the data.** Six weeks of Support data,
+  about 5,100 records, becomes roughly 10K characters of metrics. Only the
+  interval table grows with the date range, and it's capped at 100 rows.
+- **The model can explain its numbers.** The definitions tell it how each one
+  is calculated, so it can say what a figure means.
+
+### Demo data from a simulation, not random noise
+
+Random numbers make an assistant look dumb: there's nothing to find.
+`scripts/generate_data.py` simulates a real queue:
+
+- contacts arrive by time of day and weekday
+- each one waits for the next free agent, who also takes lunch and spends time
+  on wrap-up
+- callers hang up when their patience runs out
+
+So service level, abandons and occupancy move together the way they do in
+real life, and there are built-in stories to find: busy Mondays, an
+understaffed team and an incident day.
+
+### Small, relevant conversation context
+
+Each request sends the model three things:
+- **the chat's stored metrics**
+- **some earlier messages:** always the last few, so "why?" works, plus older
+  ones that share keywords with the question
+- **a rolling summary**, which a cheaper model (`gpt-4o-mini`) updates every 20
+  messages
+
+Long conversations stay cheap and focused.
+
+## Does the model get the numbers right?
+
+Here's a spot check of the answer in the screenshot above, comparing what the
+model wrote with what `metrics.py` computed:
+
+| | Model's answer | Computed |
+|---|---|---|
+| Offered contacts | 4,539 | 4,539 |
+| Service level within 20 s / 60 s / 120 s | 70.4% / 73.1% / 75.7% | 70.4% / 73.1% / 75.7% |
+| Average speed of answer | 13.4 s | 13.4 s |
+| Abandon rate | 15.8% | 15.8% |
+| Worst day | 31/03/2025 | 31/03/2025 (lowest service level) |
+| Worst day: offered / answered / abandoned | 326 / 197 / 101 | 326 / 197 / 101 |
+
+The follow-up ("What would you change first to fix it?") also cited correct
+figures: 39.9% service level at 30 s on the worst day, 4 agents at about 50%
+occupancy, and weekends as the other weak days.
+
+This is a single manual check, not a systematic evaluation; see
+[limitations](#limitations-and-next-steps).
+
+<p>
+  <img src="docs/screenshots/follow-up.png" alt="A follow-up answer recommending what to fix first" width="68%">
+  <img src="docs/screenshots/mobile.png" alt="The chat on a phone" width="28%">
+</p>
 
 ## How it works
 
@@ -23,21 +121,15 @@ flowchart LR
     API --> DB[(PostgreSQL<br/>chats, messages, summaries)]
 ```
 
-1. **`/analyze`** validates the filters, then `controllers/metrics.py` builds:
-   - **queue KPIs**: offered, answered, abandoned, callback requests, answer
-     and abandon rate, service level for up to three SLA thresholds, average
-     speed of answer, wait and talk times
-   - **an interval breakdown** at any granularity (daily by default)
-   - **per-agent stats** from interactions (handled, talk time) and from agent
-     status data (logged-in time, occupancy, missed calls)
-   - **definitions and coverage**, so the model can explain how each number
-     was calculated and how much data is behind it
-2. The metrics are stored on the chat, so **`/chat`** follow-ups can still use
-   them.
-3. **Conversation memory** stays small:
-   - the last few messages are always included
-   - older messages are added when they share keywords with the question
-   - every 20 messages a cheaper model updates a rolling summary of the chat
+1. **`/analyze`** validates the filters. `controllers/metrics.py` then builds the
+   KPIs, the interval breakdown, per-agent stats, definitions and coverage, and
+   stores them on the chat.
+2. **`context_builder`** assembles the prompt from the analyst instructions,
+   the metrics, the relevant history and the summary. It sends the prompt to
+   `gpt-4.1` through the OpenAI Responses API.
+3. **`/chat`** answers follow-ups with the same stored metrics.
+4. **The GUI** renders the model's Markdown, smoothing over the quirks LLM
+   Markdown usually has, and lists saved chats from the database as tabs.
 
 ## Quick start (Docker)
 
@@ -47,31 +139,29 @@ echo "GUI_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))'
 docker compose up --build
 ```
 
-Open the GUI at <http://localhost:5001>. The API is at <http://localhost:5000>.
+Open <http://localhost:5001>. The API is only reachable from inside the compose
+network.
 
 On first start the API container creates the database tables. If
-`datatables/` has no CSVs, it also generates synthetic demo data, so you can
-start asking questions straight away.
+`datatables/` has no CSVs, it also generates the demo data, so you can start
+asking questions straight away. Good first questions:
+
+- "How was service level, and which day was the worst?"
+- "Which agents carry the most load?"
+- "Why are so many callers abandoning?"
 
 ## Demo data
 
-`scripts/generate_data.py` creates six weeks of fully synthetic data: invented
-agents, `example.com` emails and fictional 555 phone numbers. It uses only the
-Python standard library.
+`scripts/generate_data.py` creates fully synthetic data: invented agents,
+`example.com` emails and fictional 555 phone numbers. It uses only the Python
+standard library and gives the same output for the same seed.
 
 ```bash
-python scripts/generate_data.py                       # into datatables/
+python scripts/generate_data.py                       # six weeks into datatables/
 python scripts/generate_data.py --days 90 --seed 7 --force
 ```
 
-The numbers come from a small queue simulation rather than random noise:
-- contacts arrive by time of day and weekday
-- each one waits for the next free agent (agents take lunch and spend time on
-  wrap-up)
-- callers hang up when their patience runs out
-
-So service level, abandons and occupancy move together the way they do in a
-real contact centre. Some patterns are built in for the assistant to find:
+Built-in patterns for the assistant to find:
 
 - **The default range is 03/03/2025–13/04/2025**, across four workgroups:
   Support, Billing, Sales and Onboarding.
@@ -83,20 +173,22 @@ real contact centre. Some patterns are built in for the assistant to find:
 
 The script won't overwrite existing CSVs unless you pass `--force`.
 
-## Data
+## Using your own data
 
-Put two CSV exports in `datatables/`, or generate demo data as above. The
-folder is git-ignored so real data never gets committed.
+Put two CSV exports in `datatables/`. The folder is git-ignored, so real data
+never gets committed.
 
 | File | One row per | Columns used |
 |---|---|---|
 | `Interactions.csv` | queue entry (transfer segment) | `InteractionId`, `OnDate`, `Workgroup`, `UserId`, `InteractionType`, `Direction`, `IsAnswered`, `IsAbandoned`, `IsTransferred`, `IsCallbackRequest`, `TimeInQueue`, `TalkTime`, `InQueueDateTime`, `AnsweredDateTime` |
 | `UserStatus.csv` | agent × status × day | `UserId`, `OnDate`, `StatusGroup`, `TotalDuration`, `TotalCount`, `DisplayName` |
 
-- Dates in `OnDate` are `dd/mm/yyyy` and durations are in seconds.
+- Dates in `OnDate` are `dd/mm/yyyy`, and durations are in seconds.
 - Agents are matched across the two files by the part of `UserId` before the
-  `@`.
-- `tests/fixtures.py` contains a small synthetic example of both files.
+  `@`, so the two systems can use different email domains.
+- The placeholder dates some systems write instead of empty values
+  (`1753-01-01`, `9999-12-31`) are ignored.
+- `tests/fixtures.py` contains a small example of both files.
 
 ## Running without Docker
 
@@ -113,32 +205,29 @@ python ccopt_assistant.py       # API on http://127.0.0.1:5000
 python gui.py                   # GUI on http://127.0.0.1:5001
 ```
 
-Optional settings:
-
-| Variable | Purpose |
+| Optional setting | Purpose |
 |---|---|
+| `GUI_HTTPS=1` | Set when the GUI is served over HTTPS, directly or behind a proxy. Marks the session cookie Secure. |
+| `GUI_DEFAULT_START_DATE`, `GUI_DEFAULT_END_DATE`, `GUI_DEFAULT_WORKGROUP` | The analysis filters. By default the GUI uses the data's full date range and the workgroup with the most incoming contacts. |
+| `CCOPT_API_BASE_URL` | Where the GUI finds the API (default `http://localhost:5000`). |
 | `FLASK_DEBUG=1` | Debug mode for the API. |
 | `SQL_ECHO=1` | Log every SQL statement. |
-| `CCOPT_API_BASE_URL` | Where the GUI finds the API (default `http://localhost:5000`). |
-| `GUI_HTTPS=1` | Set when the GUI is served over HTTPS, directly or behind a proxy. Marks the session cookie Secure. |
-| `GUI_DEFAULT_START_DATE`, `GUI_DEFAULT_END_DATE`, `GUI_DEFAULT_WORKGROUP` | The GUI's analysis filters. By default it uses the data's full date range and the workgroup with the most incoming contacts. |
 
 ## Security
 
-- **CSRF:** every POST to the GUI must carry a CSRF token (Flask-WTF
-  `CSRFProtect`). That includes chat follow-ups and the JavaScript call that
-  deletes a chat. The session cookie is `SameSite=Lax` as a second line of
-  defence. A rejected token shows a "please send again" message instead of a
-  bare error page.
+- **CSRF:** every POST to the GUI must carry a CSRF token. That includes chat
+  follow-ups and the JavaScript call that deletes a chat. The session cookie
+  is `SameSite=Lax` and HttpOnly as a second line of defence. A rejected
+  request is never echoed back into the input, since it may come from another
+  site.
 - **`GUI_SECRET_KEY` is required.** It signs the session and tokens, and must
   be the same for every gunicorn worker.
 - **HTTPS:** put a reverse proxy such as Caddy or nginx in front of the GUI
   and set `GUI_HTTPS=1`.
-- **The REST API has no authentication.** Keep it on a private network and
-  expose only the GUI.
+- **The REST API has no authentication.** Docker Compose keeps it internal, and
+  only the GUI is published.
 - **Chats are shared.** There are no user accounts, so everyone who can open
-  the GUI sees and can delete every chat. That's fine for a personal or team
-  tool; add authentication before opening it to the public.
+  the GUI sees, and can delete, every chat.
 
 ## API
 
@@ -149,7 +238,7 @@ Optional settings:
 | `GET` | `/threads` | Recent threads, most recently active first, titled by their first question (`?limit=`, max 100). |
 | `GET` | `/threads/<id>/messages` | Thread history. |
 | `DELETE` | `/threads/<id>` | Delete a thread. |
-| `GET` | `/health` | Liveness and whether an API key is configured. |
+| `GET` | `/health` | Liveness, and whether an API key is configured. |
 
 ```json
 POST /analyze
@@ -164,9 +253,27 @@ POST /analyze
 }
 ```
 
-Errors come back as `{"ok": false, "error": "..."}` with status 400 (invalid
-input, including a list of workgroups that do have data in the range) or 404
-(unknown thread).
+Errors come back as `{"ok": false, "error": "..."}`:
+- **400** for invalid input. An unknown workgroup lists the workgroups that do
+  have data in the range.
+- **404** for an unknown thread.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+There are 35 tests, using synthetic CSVs with hand-checked expected values.
+They cover:
+- **the KPI calculations**
+- **API validation and errors**
+- **context selection** for the model
+- **the demo data generator**
+- **CSRF on every POST path**
+- **Markdown rendering** of typical model output
+
+The database and OpenAI are mocked, so no services or API keys are needed.
 
 ## Project layout
 
@@ -185,20 +292,28 @@ database/              SQLAlchemy models, session, table creation
 scripts/
   generate_data.py     Synthetic demo data (queue simulation)
   start_api.sh         Container entrypoint: tables, demo data, gunicorn
-tests/                 Unit tests with synthetic data
+tests/                 Unit tests
+docs/screenshots/      README images
 Dockerfile, docker-compose.yml
 ```
 
-## Tests
+## Limitations and next steps
 
-```bash
-python -m unittest discover -s tests -t .
-```
-
-The tests use synthetic CSVs with hand-checked expected values, and check that
-generated demo data works with the app. The database and OpenAI are mocked, so
-no services or API keys are needed.
+- **Filters aren't in the UI yet.** The GUI analyses one workgroup and date
+  range, taken from the data or from environment variables. The API already
+  accepts any filters.
+- **No user accounts.** Chats are shared by everyone who can open the GUI.
+- **Accuracy is spot-checked, not measured.** The next step is a small
+  evaluation set: questions with known answers, checked automatically against
+  `metrics.py`.
+- **Retrieval is keyword-based.** That's fine for analytics chats; embeddings
+  would help with long, wide-ranging conversations.
+- **Answers aren't streamed**, so longer answers take a few seconds to appear.
+- **A natural next step is tool calling**, so the model can request other
+  workgroups, dates or intervals itself instead of working from one fixed set
+  of metrics.
 
 ## Tech
 
-Python · Flask · pandas · SQLAlchemy · PostgreSQL · OpenAI Responses API · Docker · gunicorn
+Python · Flask · pandas · SQLAlchemy · PostgreSQL · OpenAI Responses API ·
+Docker Compose · gunicorn
