@@ -3,7 +3,7 @@
 local_settings.json
 # client / sensitive data
 datatables/
-
+CLAUDE.md
 # build + IDE junk
 __pycache__/
 *.pyc
