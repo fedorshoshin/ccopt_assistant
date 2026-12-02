@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
+  <meta name="csrf-token" content="{{ csrf_token() }}" />
   <title>CCOpt Assistant</title>
   <style>
     :root {
@@ -405,7 +406,17 @@
     const currentThreadId = "{{ current_thread_id }}";
     const tabsKey = "ccopt_tabs";
     const activeKey = "ccopt_active_tab";
+    const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
     let sending = false;
+
+    function showAlert(text) {
+      document.querySelector(".alert")?.remove();
+      const alert = document.createElement("div");
+      alert.className = "alert";
+      alert.setAttribute("role", "alert");
+      alert.textContent = text;
+      document.querySelector(".input-box").before(alert);
+    }
 
     function autoResizeTextarea() {
       promptInput.style.height = "auto";
@@ -495,11 +506,16 @@
         close.addEventListener("click", async (e) => {
           e.stopPropagation();
           if (!t.id.startsWith("temp-")) {
-            await fetch("/delete_thread", {
+            const res = await fetch("/delete_thread", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
               body: JSON.stringify({ thread_id: t.id }),
-            });
+            }).catch(() => null);
+            if (!res || !res.ok) {
+              const data = res ? await res.json().catch(() => ({})) : {};
+              showAlert(data.error || "Couldn't delete this chat. Please try again.");
+              return;
+            }
           }
           saveTabs(loadTabs().filter((x) => x.id !== t.id));
           localStorage.setItem(activeKey, "");

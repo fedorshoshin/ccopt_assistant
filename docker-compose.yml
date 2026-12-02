@@ -1,7 +1,7 @@
 # docker compose up --build
 #   GUI: http://localhost:5001   API: http://localhost:5000
-# Put OPENAI_API_KEY in .env next to this file. If datatables/ has no CSVs,
-# synthetic demo data is generated on first start.
+# Put OPENAI_API_KEY and GUI_SECRET_KEY in .env next to this file.
+# If datatables/ has no CSVs, synthetic demo data is generated on first start.
 
 services:
   db:
@@ -39,7 +39,8 @@ services:
     command: gunicorn --bind 0.0.0.0:5001 --workers 2 --timeout 200 gui:app
     environment:
       CCOPT_API_BASE_URL: http://api:5000
-      GUI_SECRET_KEY: ${GUI_SECRET_KEY:-change-me-in-env}
+      GUI_SECRET_KEY: ${GUI_SECRET_KEY:?Set GUI_SECRET_KEY in .env - see README}
+      GUI_HTTPS: ${GUI_HTTPS:-0}
     volumes:
       - ./datatables:/app/datatables  # for the "last data update" label
     ports:

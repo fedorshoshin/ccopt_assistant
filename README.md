@@ -43,6 +43,7 @@ flowchart LR
 
 ```bash
 echo "OPENAI_API_KEY=sk-..." > .env
+echo "GUI_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')" >> .env
 docker compose up --build
 ```
 
@@ -104,7 +105,7 @@ You need Python 3.11+ and PostgreSQL.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # set DATABASE_URL and OPENAI_API_KEY
+cp .env.example .env            # set DATABASE_URL, OPENAI_API_KEY, GUI_SECRET_KEY
 python database/init_db.py      # create tables
 python scripts/generate_data.py # demo data, if you have no CSVs of your own
 
@@ -119,7 +120,22 @@ Optional settings:
 | `FLASK_DEBUG=1` | Debug mode for the API. |
 | `SQL_ECHO=1` | Log every SQL statement. |
 | `CCOPT_API_BASE_URL` | Where the GUI finds the API (default `http://localhost:5000`). |
+| `GUI_HTTPS=1` | Set when the GUI is served over HTTPS, directly or behind a proxy. Marks the session cookie Secure. |
 | `GUI_DEFAULT_START_DATE`, `GUI_DEFAULT_END_DATE`, `GUI_DEFAULT_WORKGROUP` | The GUI's analysis filters. By default it uses the data's full date range and the workgroup with the most incoming contacts. |
+
+## Security
+
+- **CSRF:** every POST to the GUI must carry a CSRF token (Flask-WTF
+  `CSRFProtect`). That includes chat follow-ups and the JavaScript call that
+  deletes a chat. The session cookie is `SameSite=Lax` as a second line of
+  defence. A rejected token shows a "please send again" message instead of a
+  bare error page.
+- **`GUI_SECRET_KEY` is required.** It signs the session and tokens, and must
+  be the same for every gunicorn worker.
+- **HTTPS:** put a reverse proxy such as Caddy or nginx in front of the GUI
+  and set `GUI_HTTPS=1`.
+- **The REST API has no authentication.** Keep it on a private network and
+  expose only the GUI.
 
 ## API
 

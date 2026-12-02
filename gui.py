@@ -8,12 +8,15 @@ from pathlib import Path
 import requests
 import markdown
 import pandas as pd
+from dotenv import load_dotenv
 
 from flask import Flask, render_template, request, jsonify, redirect
 from flask_wtf import FlaskForm
+from flask_wtf.csrf import CSRFError, CSRFProtect
 from wtforms import StringField, DecimalField, HiddenField, SubmitField
 from wtforms.validators import DataRequired, ValidationError, Optional
 
+load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
 app = Flask(__name__)
@@ -43,20 +46,37 @@ def get_setting(name: str, default=None):
     return os.getenv(name, default)
 
 
-# You can override via env var for production usage
-app.config["SECRET_KEY"] = get_setting("GUI_SECRET_KEY", "dev_secret_key_change_me")
+# ----------------------------
+# Security
+# ----------------------------
+# Signs the session cookie that CSRF tokens are tied to. Must be the same for
+# every worker, so it can't be generated at startup.
+SECRET_KEY = get_setting("GUI_SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError(
+        "GUI_SECRET_KEY is required. Generate one with:\n"
+        "  python -c \"import secrets; print(secrets.token_hex(32))\"\n"
+        "and put it in .env as GUI_SECRET_KEY=..."
+    )
 
-# Set session cookie options for iframe compatibility (keep as in original)
+# Served over HTTPS (directly, or behind a proxy that terminates TLS)?
+HTTPS = get_setting("GUI_HTTPS") == "1" or bool(get_setting("GUI_SSL_CERT") and get_setting("GUI_SSL_KEY"))
+
 app.config.update(
-    SESSION_COOKIE_SAMESITE="None",
-    SESSION_COOKIE_SECURE=True,
+    SECRET_KEY=SECRET_KEY,
+    # Lax: the browser won't send the session cookie on cross-site POSTs,
+    # a second line of defence next to the CSRF token.
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=HTTPS,  # Secure cookies are never sent over plain HTTP
+    SESSION_COOKIE_HTTPONLY=True,
+    # Tokens are bound to the session; no extra expiry, so tabs left open keep working.
+    WTF_CSRF_TIME_LIMIT=None,
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,
 )
 
-# Optionally increase the maximum request size to handle larger responses (16MB)
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
-
-# Disable CSRF Protection for development/debugging purposes (keep as in original)
-app.config["WTF_CSRF_ENABLED"] = False
+# Checks the token on every POST, including routes that don't validate a form
+# (chat follow-ups, new chat) and the JSON /delete_thread endpoint.
+csrf = CSRFProtect(app)
 
 API_BASE_URL = str(get_setting("CCOPT_API_BASE_URL", "http://localhost:5000")).rstrip("/")
 DATA_DIR = Path(__file__).resolve().parent / "datatables"
@@ -259,7 +279,6 @@ def _form_error_text(form: AnalysisForm) -> str:
 def _chat_page(template_name: str):
     """GET shows a thread; POST sends a question, then redirects back to the thread."""
     form = AnalysisForm()
-    messages = []
     error_message = None
     pending_question = ""
     thread_id = (form.thread_id.data or "").strip() or None
@@ -294,6 +313,11 @@ def _chat_page(template_name: str):
         if thread_id and not error_message:
             return redirect(f"{request.path}?thread_id={thread_id}")
 
+    return _render_chat(template_name, form, thread_id, error_message, pending_question)
+
+
+def _render_chat(template_name, form, thread_id, error_message=None, pending_question="", status=200):
+    messages = []
     if thread_id:
         try:
             resp = call_messages_api(thread_id)
@@ -311,7 +335,28 @@ def _chat_page(template_name: str):
         current_thread_id=thread_id or "",
         last_update_label=get_last_update_label(),
         defaults=get_filter_defaults(),
-    )
+    ), status
+
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(e):
+    """
+    Missing or invalid token: the session cookie was cleared, the secret key
+    changed, or the request came from another site. Nothing is sent and the
+    page is shown again with a fresh token.
+
+    The rejected request's text is deliberately NOT put back in the input:
+    it may have been written by another site, and pre-filling it would invite
+    the user to send it themselves.
+    """
+    app.logger.warning("CSRF check failed on %s: %s", request.path, e.description)
+    message = ("Nothing was sent: the security check failed, usually because your session "
+               "expired. Please type your question again.")
+    if request.path == "/delete_thread" or request.is_json:
+        return jsonify({"ok": False, "error": message.replace("type your question", "try")}), 400
+    form = AnalysisForm(formdata=None)
+    thread_id = (request.args.get("thread_id") or "").strip() or None
+    return _render_chat("index.html", form, thread_id, message, status=400)
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -326,10 +371,13 @@ def delete_thread():
     if not thread_id:
         return jsonify({"ok": False, "error": "thread_id is required"}), 400
     try:
-        resp = call_delete_thread_api(thread_id)
-        return jsonify(resp)
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify(call_delete_thread_api(thread_id))
+    except requests.exceptions.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return jsonify({"ok": True, "thread_id": thread_id})  # already gone
+        return jsonify({"ok": False, "error": str(e)}), 502
+    except requests.exceptions.RequestException as e:
+        return jsonify({"ok": False, "error": f"Couldn't reach the API: {e}"}), 502
 
 
 # <editor-fold desc="locales">
