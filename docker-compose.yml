@@ -27,7 +27,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - ./datatables:/app/datatables
-    ports:
+    expose:
       - "5000:5000"
     depends_on:
       db:
