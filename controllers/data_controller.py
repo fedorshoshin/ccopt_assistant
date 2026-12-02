@@ -31,6 +31,25 @@ def get_messages(chat_id, limit=100):
         return [{"role": m.role, "content": m.content} for m in messages]
 
 
+def list_chats(limit=30):
+    """Recent chats for the GUI tabs, titled by their first question."""
+    with SessionLocal() as db:
+        rows = ChatService(db).list_recent(limit)
+    return [
+        {
+            "id": str(chat_id),
+            "title": _title(first_question),
+            "last_activity": last_activity.isoformat() if last_activity else None,
+        }
+        for chat_id, first_question, last_activity in rows
+    ]
+
+
+def _title(question, max_length=40):
+    text = " ".join(str(question or "").split()) or "Untitled chat"
+    return text if len(text) <= max_length else text[: max_length - 1].rstrip() + "…"
+
+
 def delete_chat(chat_id):
     """Returns the deleted chat id, or None if it didn't exist."""
     chat_uuid = parse_chat_id(chat_id)

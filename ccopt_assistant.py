@@ -32,6 +32,20 @@ def health():
     return jsonify({"ok": True, "has_openai_key": bool(os.getenv("OPENAI_API_KEY"))})
 
 
+@app.get("/threads")
+def list_threads():
+    """Recent threads, most recently active first: [{id, title, last_activity}]."""
+    try:
+        limit = min(max(int(request.args.get("limit", 30)), 1), 100)
+    except ValueError:
+        return _error("limit must be a number", 400)
+    try:
+        return jsonify({"ok": True, "threads": data_controller.list_chats(limit)})
+    except Exception as e:
+        logging.exception("Error in /threads")
+        return _error(str(e), 500)
+
+
 @app.get("/threads/<thread_id>/messages")
 def thread_messages(thread_id):
     try:

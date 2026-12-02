@@ -136,6 +136,9 @@ Optional settings:
   and set `GUI_HTTPS=1`.
 - **The REST API has no authentication.** Keep it on a private network and
   expose only the GUI.
+- **Chats are shared.** There are no user accounts, so everyone who can open
+  the GUI sees and can delete every chat. That's fine for a personal or team
+  tool; add authentication before opening it to the public.
 
 ## API
 
@@ -143,6 +146,7 @@ Optional settings:
 |---|---|---|
 | `POST` | `/analyze` | Compute KPIs for a workgroup and date range, then answer a question. Starts or continues a thread. |
 | `POST` | `/chat` | Follow-up question in an existing thread. |
+| `GET` | `/threads` | Recent threads, most recently active first, titled by their first question (`?limit=`, max 100). |
 | `GET` | `/threads/<id>/messages` | Thread history. |
 | `DELETE` | `/threads/<id>` | Delete a thread. |
 | `GET` | `/health` | Liveness and whether an API key is configured. |

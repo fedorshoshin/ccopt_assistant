@@ -58,6 +58,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.client.delete("/threads/x").status_code, 404)
         self.llm.assert_not_called()
 
+    def test_list_threads(self):
+        chats = [{"id": CHAT_ID, "title": "How did we do?", "last_activity": "2025-03-03T10:00:00"}]
+        self.dc.list_chats.return_value = chats
+        resp = self.client.get("/threads?limit=5")
+        self.assertEqual(resp.json, {"ok": True, "threads": chats})
+        self.dc.list_chats.assert_called_once_with(5)
+        self.assertEqual(self.client.get("/threads?limit=abc").status_code, 400)
+        self.client.get("/threads?limit=100000")
+        self.dc.list_chats.assert_called_with(100)  # capped
+
     def test_chat_on_existing_thread(self):
         self.dc.chat_exists.return_value = True
         resp = self.client.post("/chat", json={"thread_id": CHAT_ID, "message": "why?"})
@@ -74,6 +84,16 @@ class MessageFilterTest(unittest.TestCase):
             picked = message_filter.find_relevant(CHAT_ID, "what about abandon?")
             self.assertEqual(picked[0]["content"], "abandon rate question")
             self.assertEqual(len(picked), 5)
+
+
+class ChatTitleTest(unittest.TestCase):
+    def test_titles(self):
+        from controllers.data_controller import _title
+        self.assertEqual(_title("  How   did\nwe do? "), "How did we do?")
+        self.assertEqual(_title(None), "Untitled chat")
+        long = _title("word " * 30)
+        self.assertEqual(len(long), 40)
+        self.assertTrue(long.endswith("…"))
 
 
 if __name__ == "__main__":

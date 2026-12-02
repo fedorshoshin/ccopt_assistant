@@ -194,6 +194,11 @@ def call_chat_api(payload: dict) -> dict:
     return _json_or_raise(resp)
 
 
+def call_threads_api() -> dict:
+    resp = requests.get(f"{API_BASE_URL}/threads", timeout=30)
+    return _json_or_raise(resp)
+
+
 def call_messages_api(thread_id: str) -> dict:
     url = f"{API_BASE_URL}/threads/{thread_id}/messages"
     resp = requests.get(url, timeout=30)
@@ -316,6 +321,15 @@ def _chat_page(template_name: str):
     return _render_chat(template_name, form, thread_id, error_message, pending_question)
 
 
+def _load_chats() -> list[dict]:
+    """Saved chats for the tab bar; an unreachable API just means no tabs."""
+    try:
+        return call_threads_api().get("threads") or []
+    except requests.exceptions.RequestException:
+        app.logger.exception("Could not load the chat list")
+        return []
+
+
 def _render_chat(template_name, form, thread_id, error_message=None, pending_question="", status=200):
     messages = []
     if thread_id:
@@ -330,6 +344,7 @@ def _render_chat(template_name, form, thread_id, error_message=None, pending_que
         template_name,
         form=form,
         messages=messages,
+        chats=_load_chats(),
         error_message=error_message,
         pending_question=pending_question if error_message else "",
         current_thread_id=thread_id or "",

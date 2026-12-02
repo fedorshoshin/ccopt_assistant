@@ -15,6 +15,7 @@ os.environ.pop("GUI_HTTPS", None)
 import gui  # noqa: E402
 
 THREAD = "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+OTHER = "6fa459ea-ee8a-3ca4-894e-db77e160355e"
 ANALYZE = {
     "start_date": "03/03/2025", "end_date": "13/04/2025", "workgroup": "Support",
     "sla1": "30", "sla2": "60", "sla3": "120",
@@ -26,8 +27,13 @@ class GuiCsrfTest(unittest.TestCase):
     def setUp(self):
         self.api = {
             name: mock.patch.object(gui, name).start()
-            for name in ["call_analyze_api", "call_chat_api", "call_messages_api", "call_delete_thread_api"]
+            for name in ["call_analyze_api", "call_chat_api", "call_messages_api",
+                         "call_delete_thread_api", "call_threads_api"]
         }
+        self.api["call_threads_api"].return_value = {"ok": True, "threads": [
+            {"id": THREAD, "title": "How was service level?", "last_activity": None},
+            {"id": OTHER, "title": "Older chat", "last_activity": None},
+        ]}
         self.api["call_analyze_api"].return_value = {"ok": True, "thread_id": THREAD}
         self.api["call_messages_api"].return_value = {"ok": True, "messages": []}
         self.api["call_delete_thread_api"].return_value = {"ok": True, "thread_id": THREAD}
@@ -46,7 +52,8 @@ class GuiCsrfTest(unittest.TestCase):
         page = resp.get_data(as_text=True)
         self.assertIn("session expired", page)
         # A rejected request may come from another site: never echo its text back
-        self.assertNotIn("How was service level?", page)
+        textarea = re.search(r'<textarea id="prompt_input"[^>]*>(.*?)</textarea>', page, re.S).group(1)
+        self.assertEqual(textarea, "")
         self.assertRegex(page, r'name="csrf-token" content="[^"]+"')  # fresh token to retry
         self.api["call_analyze_api"].assert_not_called()
 
@@ -81,6 +88,25 @@ class GuiCsrfTest(unittest.TestCase):
         resp = self.client.post("/delete_thread", json={"thread_id": THREAD},
                                 headers={"X-CSRFToken": self._token()})
         self.assertTrue(resp.json["ok"])
+
+    def test_tabs_list_saved_chats_from_the_api(self):
+        page = self.client.get(f"/?thread_id={THREAD}").get_data(as_text=True)
+        self.assertIn(f'href="?thread_id={THREAD}"', page)
+        self.assertIn(f'href="?thread_id={OTHER}"', page)
+        self.assertIn("Older chat", page)
+        self.assertRegex(page, rf'class="tab active" data-id="{THREAD}"')
+        self.assertNotRegex(page, rf'class="tab active" data-id="{OTHER}"')
+
+    def test_new_chat_tab_is_active_without_a_thread(self):
+        page = self.client.get("/?new_chat=1").get_data(as_text=True)
+        self.assertIn('class="tab-add active"', page)
+        self.assertNotIn('class="tab active"', page)
+
+    def test_page_still_loads_when_chat_list_fails(self):
+        self.api["call_threads_api"].side_effect = requests.ConnectionError("down")
+        resp = self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn('class="tab ', resp.get_data(as_text=True))
 
     def test_session_cookie_flags(self):
         cookie = self.client.get("/").headers.get("Set-Cookie", "")

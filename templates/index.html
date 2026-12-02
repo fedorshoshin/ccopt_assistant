@@ -72,8 +72,8 @@
       transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease);
     }
     .tab {
-      gap: 4px;
-      padding: 0 0 0 16px;
+      gap: 0;
+      padding: 0;
       border: 0;
       box-shadow: inset 0 0 0 1px var(--border);
       background: transparent;
@@ -84,6 +84,16 @@
       background: var(--surface-2);
       box-shadow: inset 0 0 0 1px var(--border-strong);
       color: var(--text);
+    }
+    .tab-link {
+      display: block;
+      line-height: 44px;  /* block, not flex, so the ellipsis works */
+      max-width: 240px;
+      padding: 0 4px 0 16px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: inherit;
+      text-decoration: none;
     }
     .tab .close {
       display: grid;
@@ -104,7 +114,9 @@
       background: transparent;
       color: var(--muted);
     }
+    .tab-add { text-decoration: none; }
     .tab-add:hover { color: var(--text); border-color: var(--muted); }
+    .tab-add.active { color: var(--text); border-style: solid; background: var(--surface-2); }
 
     .chat {
       flex: 1 1 auto;
@@ -328,7 +340,16 @@
   <div class="app">
     <header class="app-header">
       <nav class="tabs" id="chatTabs" aria-label="Chats" style="max-width: 100%">
-        <button type="button" class="tab-add" id="addTabBtn">+ New chat</button>
+        <a class="tab-add {% if not current_thread_id %}active{% endif %}" href="?new_chat=1"
+           {% if not current_thread_id %}aria-current="page"{% endif %}>+ New chat</a>
+        {% for chat in chats %}
+          {% set active = chat.id == current_thread_id %}
+          <div class="tab {% if active %}active{% endif %}" data-id="{{ chat.id }}">
+            <a class="tab-link" href="?thread_id={{ chat.id }}" title="{{ chat.title }}"
+               {% if active %}aria-current="page"{% endif %}>{{ chat.title }}</a>
+            <button type="button" class="close" aria-label="Delete chat: {{ chat.title }}">✕</button>
+          </div>
+        {% endfor %}
       </nav>
     </header>
 
@@ -402,10 +423,7 @@
     const submitChat = document.getElementById("submit_chat");
     const sendBtn = document.getElementById("sendBtn");
     const chatTabs = document.getElementById("chatTabs");
-    const addTabBtn = document.getElementById("addTabBtn");
     const currentThreadId = "{{ current_thread_id }}";
-    const tabsKey = "ccopt_tabs";
-    const activeKey = "ccopt_active_tab";
     const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
     let sending = false;
 
@@ -474,82 +492,34 @@
     promptInput.addEventListener("input", autoResizeTextarea);
     autoResizeTextarea();
 
-    // Chat tabs are kept in localStorage; "temp-" ids are chats not sent yet.
-    function loadTabs() {
-      try { return JSON.parse(localStorage.getItem(tabsKey)) || []; } catch { return []; }
-    }
-    function saveTabs(tabs) {
-      localStorage.setItem(tabsKey, JSON.stringify(tabs));
-    }
-    function renderTabs() {
-      const tabs = loadTabs();
-      const activeId = localStorage.getItem(activeKey) || currentThreadId;
-      chatTabs.querySelectorAll(".tab").forEach((t) => t.remove());
-      tabs.forEach((t) => {
-        const tab = document.createElement("div");
-        tab.className = `tab ${t.id === activeId ? "active" : ""}`;
-        tab.setAttribute("role", "button");
-        tab.tabIndex = 0;
-        tab.textContent = t.title;
-        const open = () => {
-          localStorage.setItem(activeKey, t.id);
-          window.location = t.id.startsWith("temp-") ? "?new_chat=1" : `?thread_id=${encodeURIComponent(t.id)}`;
-        };
-        tab.addEventListener("click", open);
-        tab.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
-
-        const close = document.createElement("button");
-        close.type = "button";
-        close.className = "close";
-        close.textContent = "✕";
-        close.setAttribute("aria-label", `Delete ${t.title}`);
-        close.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          if (!t.id.startsWith("temp-")) {
-            const res = await fetch("/delete_thread", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
-              body: JSON.stringify({ thread_id: t.id }),
-            }).catch(() => null);
-            if (!res || !res.ok) {
-              const data = res ? await res.json().catch(() => ({})) : {};
-              showAlert(data.error || "Couldn't delete this chat. Please try again.");
-              return;
-            }
-          }
-          saveTabs(loadTabs().filter((x) => x.id !== t.id));
-          localStorage.setItem(activeKey, "");
+    // Chat tabs come from the server; deleting one is a CSRF-protected POST.
+    chatTabs.querySelectorAll(".tab .close").forEach((close) => {
+      close.addEventListener("click", async () => {
+        const tab = close.closest(".tab");
+        const id = tab.dataset.id;
+        close.disabled = true;
+        const res = await fetch("/delete_thread", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+          body: JSON.stringify({ thread_id: id }),
+        }).catch(() => null);
+        if (!res || !res.ok) {
+          const data = res ? await res.json().catch(() => ({})) : {};
+          showAlert(data.error || "Couldn't delete this chat. Please try again.");
+          close.disabled = false;
+          return;
+        }
+        if (id === currentThreadId) {
           window.location = "?new_chat=1";
-        });
-        tab.appendChild(close);
-        chatTabs.insertBefore(tab, addTabBtn);
+        } else {
+          tab.remove();
+        }
       });
-      chatTabs.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-    function ensureCurrentTab() {
-      let tabs = loadTabs();
-      if (!tabs.length) {
-        const tempId = `temp-${Date.now()}`;
-        tabs = [{ id: tempId, title: "Chat 1" }];
-        saveTabs(tabs);
-        localStorage.setItem(activeKey, tempId);
-      }
-      const activeId = localStorage.getItem(activeKey);
-      if (currentThreadId && activeId && activeId.startsWith("temp-")) {
-        saveTabs(tabs.map((t) => (t.id === activeId ? { ...t, id: currentThreadId } : t)));
-        localStorage.setItem(activeKey, currentThreadId);
-      }
-    }
-    addTabBtn.addEventListener("click", () => {
-      const tabs = loadTabs();
-      const id = `temp-${Date.now()}`;
-      tabs.push({ id, title: `Chat ${tabs.length + 1}` });
-      saveTabs(tabs);
-      localStorage.setItem(activeKey, id);
-      window.location = "?new_chat=1";
     });
-    ensureCurrentTab();
-    renderTabs();
+    chatTabs.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Tabs used to live in localStorage; clear what older versions left behind.
+    localStorage.removeItem("ccopt_tabs");
+    localStorage.removeItem("ccopt_active_tab");
 
     document.querySelectorAll(".copy-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
