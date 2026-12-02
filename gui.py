@@ -394,30 +394,6 @@ def delete_thread():
     except requests.exceptions.RequestException as e:
         return jsonify({"ok": False, "error": f"Couldn't reach the API: {e}"}), 502
 
-
-# <editor-fold desc="locales">
-@app.route("/index_il", methods=["GET", "POST"])
-def index_il():
-    return _chat_page("index_il.html")
-
-
-@app.route("/index_us", methods=["GET", "POST"])
-def index_us():
-    return _chat_page("index_us.html")
-
-
-@app.route("/index_de", methods=["GET", "POST"])
-def index_de():
-    return _chat_page("index_de.html")
-
-
-@app.route("/index_uk", methods=["GET", "POST"])
-def index_uk():
-    return _chat_page("index_uk.html")
-
-
-# </editor-fold>
-
 if __name__ == "__main__":
     # Optional HTTPS (same as old GUI). If not provided, runs HTTP.
     cert = os.getenv("GUI_SSL_CERT")
