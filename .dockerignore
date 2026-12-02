@@ -1,0 +1,9 @@
+.git
+.venv
+.idea
+.env
+local_settings.json
+datatables
+tests
+**/__pycache__
+**/*.pyc

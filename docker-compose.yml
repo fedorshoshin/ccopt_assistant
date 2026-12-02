@@ -1,0 +1,51 @@
+# docker compose up --build
+#   GUI: http://localhost:5001   API: http://localhost:5000
+# Put OPENAI_API_KEY in .env next to this file. If datatables/ has no CSVs,
+# synthetic demo data is generated on first start.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ccopt
+      POSTGRES_PASSWORD: ccopt
+      POSTGRES_DB: ccopt
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccopt -d ccopt"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  api:
+    build: .
+    image: ccopt-assistant
+    command: sh scripts/start_api.sh
+    environment:
+      DATABASE_URL: postgresql://ccopt:ccopt@db:5432/ccopt
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./datatables:/app/datatables
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  gui:
+    build: .
+    image: ccopt-assistant
+    command: gunicorn --bind 0.0.0.0:5001 --workers 2 --timeout 200 gui:app
+    environment:
+      CCOPT_API_BASE_URL: http://api:5000
+      GUI_SECRET_KEY: ${GUI_SECRET_KEY:-change-me-in-env}
+    volumes:
+      - ./datatables:/app/datatables  # for the "last data update" label
+    ports:
+      - "5001:5001"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

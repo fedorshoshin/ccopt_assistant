@@ -39,10 +39,53 @@ flowchart LR
    - older messages are added when they share keywords with the question
    - every 20 messages a cheaper model updates a rolling summary of the chat
 
+## Quick start (Docker)
+
+```bash
+echo "OPENAI_API_KEY=sk-..." > .env
+docker compose up --build
+```
+
+Open the GUI at <http://localhost:5001>. The API is at <http://localhost:5000>.
+
+On first start the API container creates the database tables. If
+`datatables/` has no CSVs, it also generates synthetic demo data, so you can
+start asking questions straight away.
+
+## Demo data
+
+`scripts/generate_data.py` creates six weeks of fully synthetic data: invented
+agents, `example.com` emails and fictional 555 phone numbers. It uses only the
+Python standard library.
+
+```bash
+python scripts/generate_data.py                       # into datatables/
+python scripts/generate_data.py --days 90 --seed 7 --force
+```
+
+The numbers come from a small queue simulation rather than random noise:
+- contacts arrive by time of day and weekday
+- each one waits for the next free agent (agents take lunch and spend time on
+  wrap-up)
+- callers hang up when their patience runs out
+
+So service level, abandons and occupancy move together the way they do in a
+real contact centre. Some patterns are built in for the assistant to find:
+
+- **The default range is 03/03/2025–13/04/2025**, across four workgroups:
+  Support, Billing, Sales and Onboarding.
+- **Mondays are busiest**, and weekends have only one Support agent on shift.
+- **Onboarding is understaffed**: it has one agent, a 25% abandon rate and the
+  lowest service level.
+- **31/03/2025 is an incident day**: Support volume doubles and service level
+  drops sharply.
+
+The script won't overwrite existing CSVs unless you pass `--force`.
+
 ## Data
 
-Put two CSV exports in `datatables/`. The folder is git-ignored so real data
-never gets committed.
+Put two CSV exports in `datatables/`, or generate demo data as above. The
+folder is git-ignored so real data never gets committed.
 
 | File | One row per | Columns used |
 |---|---|---|
@@ -54,7 +97,7 @@ never gets committed.
   `@`.
 - `tests/fixtures.py` contains a small synthetic example of both files.
 
-## Running it
+## Running without Docker
 
 You need Python 3.11+ and PostgreSQL.
 
@@ -63,13 +106,20 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # set DATABASE_URL and OPENAI_API_KEY
 python database/init_db.py      # create tables
+python scripts/generate_data.py # demo data, if you have no CSVs of your own
 
 python ccopt_assistant.py       # API on http://127.0.0.1:5000
 python gui.py                   # GUI on http://127.0.0.1:5001
 ```
 
-Set `FLASK_DEBUG=1` for debug mode. The GUI finds the API through
-`CCOPT_API_BASE_URL` (default `http://localhost:5000`).
+Optional settings:
+
+| Variable | Purpose |
+|---|---|
+| `FLASK_DEBUG=1` | Debug mode for the API. |
+| `SQL_ECHO=1` | Log every SQL statement. |
+| `CCOPT_API_BASE_URL` | Where the GUI finds the API (default `http://localhost:5000`). |
+| `GUI_DEFAULT_START_DATE`, `GUI_DEFAULT_END_DATE`, `GUI_DEFAULT_WORKGROUP` | The GUI's analysis filters. By default it uses the data's full date range and the workgroup with the most incoming contacts. |
 
 ## API
 
@@ -84,8 +134,8 @@ Set `FLASK_DEBUG=1` for debug mode. The GUI finds the API through
 ```json
 POST /analyze
 {
-  "start_date": "01/10/2024",
-  "end_date": "31/10/2024",
+  "start_date": "03/03/2025",
+  "end_date": "13/04/2025",
   "workgroup": "Support",
   "sla1": 30, "sla2": 60, "sla3": 120,
   "interval": 1440,
@@ -112,7 +162,11 @@ controllers/
   data_controller.py   Thin layer over the services
 services/              Database operations per model
 database/              SQLAlchemy models, session, table creation
+scripts/
+  generate_data.py     Synthetic demo data (queue simulation)
+  start_api.sh         Container entrypoint: tables, demo data, gunicorn
 tests/                 Unit tests with synthetic data
+Dockerfile, docker-compose.yml
 ```
 
 ## Tests
@@ -121,9 +175,10 @@ tests/                 Unit tests with synthetic data
 python -m unittest discover -s tests -t .
 ```
 
-The tests use synthetic CSVs with hand-checked expected values. The database
-and OpenAI are mocked, so no services or API keys are needed.
+The tests use synthetic CSVs with hand-checked expected values, and check that
+generated demo data works with the app. The database and OpenAI are mocked, so
+no services or API keys are needed.
 
 ## Tech
 
-Python · Flask · pandas · SQLAlchemy · PostgreSQL · OpenAI Responses API
+Python · Flask · pandas · SQLAlchemy · PostgreSQL · OpenAI Responses API · Docker · gunicorn

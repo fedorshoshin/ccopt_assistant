@@ -7,6 +7,7 @@ from pathlib import Path
 
 import requests
 import markdown
+import pandas as pd
 
 from flask import Flask, render_template, request, jsonify, redirect
 from flask_wtf import FlaskForm
@@ -100,6 +101,40 @@ def get_last_update_label() -> str:
         return dt.strftime("%H:%M %d/%m/%Y")
     except Exception:
         return ""
+
+
+_DEFAULTS_CACHE: dict = {}
+
+
+def get_filter_defaults() -> dict:
+    """
+    Date range and workgroup used by the (hidden) filter fields.
+
+    GUI_DEFAULT_START_DATE / GUI_DEFAULT_END_DATE / GUI_DEFAULT_WORKGROUP win;
+    otherwise use the data's full date range and the workgroup with the most
+    incoming contacts, so the GUI works with whatever CSVs are in datatables/.
+    """
+    defaults = {"start_date": "01/01/2024", "end_date": "31/12/2025", "workgroup": ""}
+    path = DATA_DIR / "Interactions.csv"
+    try:
+        mtime = path.stat().st_mtime
+        if _DEFAULTS_CACHE.get("mtime") != mtime:
+            df = pd.read_csv(path, usecols=["OnDate", "Workgroup", "Direction"])
+            dates = pd.to_datetime(df["OnDate"], format="%d/%m/%Y", errors="coerce").dropna()
+            incoming = df.loc[df["Direction"] == "Incoming", "Workgroup"].dropna()
+            _DEFAULTS_CACHE.update(mtime=mtime, values={
+                "start_date": f"{dates.min():%d/%m/%Y}" if len(dates) else None,
+                "end_date": f"{dates.max():%d/%m/%Y}" if len(dates) else None,
+                "workgroup": incoming.value_counts().index[0] if len(incoming) else None,
+            })
+        defaults.update({k: v for k, v in _DEFAULTS_CACHE["values"].items() if v})
+    except Exception:
+        app.logger.exception("Could not derive filter defaults from %s", path)
+    for key in defaults:
+        override = get_setting(f"GUI_DEFAULT_{key.upper()}")
+        if override:
+            defaults[key] = override
+    return defaults
 
 
 def _markdown_to_html(md_text: str) -> str:
@@ -329,6 +364,7 @@ def index():
         ui_logs=ui_logs,
         current_thread_id=thread_id or "",
         last_update_label=get_last_update_label(),
+        defaults=get_filter_defaults(),
     )
 
 
@@ -389,6 +425,7 @@ def _region_route(template_name: str):
         ui_logs=ui_logs,
         current_thread_id=thread_id or "",
         last_update_label=get_last_update_label(),
+        defaults=get_filter_defaults(),
     )
 
 

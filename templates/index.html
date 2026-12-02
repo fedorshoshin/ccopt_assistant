@@ -434,9 +434,9 @@
         {{ form.thread_id() }}
         {{ form.analysis_question(type="hidden", id="analysis_question") }}
         {{ form.chat_message(type="hidden", id="chat_message") }}
-        {{ form.start_date(type="hidden", value=(form.start_date.data or "01/01/2024")) }}
-        {{ form.end_date(type="hidden", value=(form.end_date.data or "31/12/2025")) }}
-        {{ form.workgroup(type="hidden", value=(form.workgroup.data or "US Support")) }}
+        {{ form.start_date(type="hidden", value=(form.start_date.data or defaults.start_date)) }}
+        {{ form.end_date(type="hidden", value=(form.end_date.data or defaults.end_date)) }}
+        {{ form.workgroup(type="hidden", value=(form.workgroup.data or defaults.workgroup)) }}
         {{ form.sla1(type="hidden", value=(form.sla1.data or 30)) }}
         {{ form.sla2(type="hidden", value=(form.sla2.data or 60)) }}
         {{ form.sla3(type="hidden", value=(form.sla3.data or 120)) }}

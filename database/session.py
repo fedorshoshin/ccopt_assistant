@@ -5,7 +5,8 @@ import os
 
 load_dotenv()
 
-engine = create_engine(os.getenv('DATABASE_URL'), echo=True)
+# Set SQL_ECHO=1 to log every SQL statement.
+engine = create_engine(os.getenv('DATABASE_URL'), echo=os.getenv('SQL_ECHO') == '1')
 
 SessionLocal = sessionmaker(
     autocommit=False,
