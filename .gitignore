@@ -1,7 +1,6 @@
 .env
 .venv
 local_settings.json
-tests
 # client / sensitive data
 datatables/
 

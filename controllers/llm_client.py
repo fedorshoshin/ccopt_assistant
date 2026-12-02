@@ -1,9 +1,7 @@
 from os import getenv
 from dotenv import load_dotenv
 from openai import OpenAI
-from .context_builder import *
-
-client = None
+from .context_builder import build_analysis, build_chat, build_summary
 
 
 class LlmClient:
@@ -11,11 +9,11 @@ class LlmClient:
         load_dotenv()
         api_key = getenv("OPENAI_API_KEY")
         if not api_key:
-            raise RuntimeError("OPENAI_API_KEY is required (env or local_settings.json).")
+            raise RuntimeError("OPENAI_API_KEY is required (set it in .env or the environment).")
         self.client = OpenAI(api_key=api_key, timeout=180)
 
-    def analyze(self, user_input, chat_id, datasets):
-        prompt = build_analysis(chat_id, datasets, user_input)
+    def analyze(self, user_input, chat_id, metrics):
+        prompt = build_analysis(chat_id, metrics, user_input)
         response = self.client.responses.create(model="gpt-4.1", input=prompt)
         return response.output_text
 

@@ -1,69 +1,89 @@
+import uuid
+
 from services.chat_service import ChatService
 from services.message_service import MessageService
 from services.summary_service import SummaryService
 from database.session import SessionLocal
 
 
-def get_messages(chat_id, limit=100):
-    db = SessionLocal()
-    message_service = MessageService(db)
+def parse_chat_id(chat_id):
+    """Returns a UUID, or None if chat_id is empty or not a valid UUID."""
+    try:
+        return uuid.UUID(str(chat_id).strip())
+    except (TypeError, ValueError, AttributeError):
+        return None
 
-    messages = message_service.get_recent(chat_id, limit=limit)
-    messages_payload = [
-        {
-            "role": m.role,
-            "content": m.content,
-        }
-        for m in messages
-    ]
-    db.close()
-    return messages_payload
+
+def chat_exists(chat_id) -> bool:
+    chat_uuid = parse_chat_id(chat_id)
+    if chat_uuid is None:
+        return False
+    with SessionLocal() as db:
+        return ChatService(db).get(chat_uuid) is not None
+
+
+def get_messages(chat_id, limit=100):
+    chat_uuid = parse_chat_id(chat_id)
+    if chat_uuid is None:
+        return []
+    with SessionLocal() as db:
+        messages = MessageService(db).get_recent(chat_uuid, limit=limit)
+        return [{"role": m.role, "content": m.content} for m in messages]
 
 
 def delete_chat(chat_id):
-    db = SessionLocal()
-    chat_service = ChatService(db)
-    chat_service.delete(chat_id)
-    db.close()
+    """Returns the deleted chat id, or None if it didn't exist."""
+    chat_uuid = parse_chat_id(chat_id)
+    if chat_uuid is None:
+        return None
+    with SessionLocal() as db:
+        return ChatService(db).delete(chat_uuid)
 
 
 def get_or_create_chat(chat_id):
-    db = SessionLocal()
-    chat_service = ChatService(db)
+    """Reuses an existing chat, otherwise creates a new one (also for invalid ids)."""
+    chat_uuid = parse_chat_id(chat_id)
+    with SessionLocal() as db:
+        chat_service = ChatService(db)
+        chat_object = chat_service.get(chat_uuid) if chat_uuid else None
+        if chat_object is None:
+            chat_object = chat_service.create()
+        return str(chat_object.id)
 
-    chat_object = chat_service.get(chat_id)
 
-    if chat_object is None:
-        chat_object = chat_service.create()
+def set_chat_metrics(chat_id, metrics):
+    """Stores the KPIs a chat is about, so follow-up questions can use them."""
+    with SessionLocal() as db:
+        ChatService(db).set_meta(parse_chat_id(chat_id), {"metrics": metrics})
 
-    chat_id = str(chat_object.id)
-    db.close()
-    return chat_id
+
+def get_chat_metrics(chat_id):
+    chat_uuid = parse_chat_id(chat_id)
+    if chat_uuid is None:
+        return None
+    with SessionLocal() as db:
+        chat = ChatService(db).get(chat_uuid)
+        return (chat.meta or {}).get("metrics") if chat else None
 
 
 def create_message(chat_id, role, content):
-    db = SessionLocal()
-    message_service = MessageService(db)
-    message = message_service.create(chat_id, role, content)
-    db.close()
-    return message
+    with SessionLocal() as db:
+        MessageService(db).create(parse_chat_id(chat_id), role, content)
 
 
 def count_messages(chat_id):
-    db = SessionLocal()
-    message_service = MessageService(db)
-    return message_service.get_count(chat_id)
+    with SessionLocal() as db:
+        return MessageService(db).get_count(parse_chat_id(chat_id))
 
 
 def create_or_update_summary(chat_id, content):
-    db = SessionLocal()
-    summary_service = SummaryService(db)
-    summary_service.create_or_update(chat_id, content)
-    db.close()
+    with SessionLocal() as db:
+        SummaryService(db).create_or_update(parse_chat_id(chat_id), content)
 
 
 def get_summary(chat_id):
-    db = SessionLocal()
-    summary_service = SummaryService(db)
-    summary = summary_service.get(chat_id)
-    return summary
+    chat_uuid = parse_chat_id(chat_id)
+    if chat_uuid is None:
+        return None
+    with SessionLocal() as db:
+        return SummaryService(db).get(chat_uuid)

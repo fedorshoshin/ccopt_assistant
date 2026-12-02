@@ -1,52 +1,46 @@
 import json
 
-from .data_controller import get_messages, get_summary
+from .data_controller import get_chat_metrics, get_messages, get_summary
 from .message_filter import find_relevant
 
+ANALYST_INSTRUCTIONS = """\
+You are a contact-centre analyst. Answer using METRICS_JSON below.
 
-def build_analysis(chat_id, datasets, user_input):
-    prompt_text = (
-            "DATASETS_JSON:\n"
-            + json.dumps(datasets, ensure_ascii=False, separators=(",", ":"))
-            + "\n\n"
-            + "Data transmission complete. You must analyze the provided DATASETS_JSON above to answer.\n"
-            + "DATASETS_JSON contains only two CSV tables from datatables: Interactions and UserStatus.\n"
-            + "Do not claim you cannot process the data or JSON.\n"
-            + "Do not ask to upload or preprocess data; use what is provided.\n"
-            + "Be specific: reference fields, counts, and dates when relevant.\n\n"
-            + "Respond in Markdown. Use clear structure with headings, lists, or tables when helpful.\n\n"
-            + "USER_QUESTION:\n"
-            + str(user_input)
-    )
+- METRICS_JSON holds KPIs pre-computed over ALL matching rows of two tables:
+  Interactions (queue/contact records) and UserStatus (agent state durations).
+  Read "definitions" for how each metric is calculated and "coverage" for how
+  much data is behind it.
+- Quote concrete numbers, agents, dates and intervals. Convert seconds to
+  minutes or hours when that reads better.
+- Only state what the metrics support. If a question needs data that isn't in
+  METRICS_JSON, say so plainly and suggest what would answer it.
+- Keep agent identifiers exactly as given.
+- Respond in Markdown with short headings, lists or tables where helpful."""
+
+
+def _context_messages(chat_id, user_input, metrics):
+    system = ANALYST_INSTRUCTIONS
+    if metrics:
+        system += "\n\nMETRICS_JSON:\n" + json.dumps(metrics, ensure_ascii=False, separators=(",", ":"))
+    else:
+        system += "\n\nMETRICS_JSON: none available for this chat."
+
     summary = get_summary(chat_id)
-    messages = find_relevant(chat_id, user_input)
-
-    messages.append({
-        "role": "user",
-        "content": prompt_text,
-    })
     if summary:
-        messages.append({
-            "role": "system",
-            "content": summary,
-        })
+        system += "\n\nSUMMARY OF EARLIER CONVERSATION:\n" + summary
+
+    messages = [{"role": "system", "content": system}]
+    messages += find_relevant(chat_id, user_input)
+    messages.append({"role": "user", "content": str(user_input)})
     return messages
+
+
+def build_analysis(chat_id, metrics, user_input):
+    return _context_messages(chat_id, user_input, metrics)
 
 
 def build_chat(chat_id, user_input):
-    summary = get_summary(chat_id)
-    messages = find_relevant(chat_id, user_input)
-
-    messages.append({
-        "role": "user",
-        "content": user_input,
-    })
-    if summary:
-        messages.append({
-            "role": "system",
-            "content": summary,
-        })
-    return messages
+    return _context_messages(chat_id, user_input, get_chat_metrics(chat_id))
 
 
 def build_summary(chat_id):

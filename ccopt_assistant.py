@@ -1,161 +1,27 @@
 import os
-import json
 import logging
-import decimal
-from pathlib import Path
-from controllers import context_builder
+
+from dotenv import load_dotenv
+from flask import Flask, request, jsonify
+
 from controllers import data_controller
 from controllers import summarizer
 from controllers.llm_client import LlmClient
-import pandas as pd
-from flask import Flask, request, jsonify
+from controllers.metrics import InputError, build_metrics
 
-# OpenAI Python SDK (new style)
-from openai import OpenAI
+load_dotenv()
 
-# ----------------------------
-# Logging
-# ----------------------------
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
-# ----------------------------
-# OpenAI / Assistant config
-# ----------------------------
-# Hardcoded per user request
-ASSISTANT_ID = "asst_br9AbWhocR043lSV8Huyxgwa"
-
-# Polling / timeout
-OPENAI_TIMEOUT_S = int(os.getenv("OPENAI_TIMEOUT_S", "180"))
-OPENAI_POLL_INTERVAL_S = float(os.getenv("OPENAI_POLL_INTERVAL_S", "1.0"))
-
-# Flask
 app = Flask(__name__)
 
 
-# ----------------------------
-# Local settings (file-based config)
-# ----------------------------
-def load_local_settings() -> dict:
-    """
-    Loads optional local settings from JSON file.
-    This is meant for local/dev usage (store secrets in a file instead of env).
-
-    Priority:
-    - local_settings.json (if exists)
-    - env vars (used as fallback or overrides where file key missing)
-    """
-    settings_path = os.getenv("LOCAL_SETTINGS_PATH")
-    if settings_path:
-        p = Path(settings_path)
-    else:
-        p = Path(__file__).resolve().parent / "local_settings.json"
-
-    if p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except Exception as e:
-            raise RuntimeError(f"Failed to read local settings file: {p} ({e})")
-    return {}
+def _error(message, status):
+    return jsonify({"ok": False, "error": message}), status
 
 
-LOCAL_SETTINGS = load_local_settings()
-
-
-def get_setting(name: str, default=None):
-    # file first, env fallback
-    if name in LOCAL_SETTINGS and LOCAL_SETTINGS[name] not in (None, ""):
-        return LOCAL_SETTINGS[name]
-    return os.getenv(name, default)
-
-
-# ----------------------------
-# CSV helpers
-# ----------------------------
-DATA_DIR = Path(__file__).resolve().parent / "datatables"
-MAX_RECORDS_PER_DATASET = int(os.getenv("MAX_RECORDS_PER_DATASET", "10"))
-
-
-def _json_safe_value(x):
-    # pandas NaN / NaT
-    if pd.isna(x):
-        return None
-    if isinstance(x, pd.Timestamp):
-        return x.isoformat()
-    if isinstance(x, decimal.Decimal):
-        return float(x)
-    return x
-
-
-def df_to_records(df: pd.DataFrame):
-    """
-    Converts a DataFrame into JSON-safe list[dict]:
-    - Timestamp -> ISO string
-    - Decimal -> float
-    - NaN/NaT -> None
-    """
-    if df is None or df.empty:
-        return []
-    safe = df.map(_json_safe_value)
-    return safe.to_dict(orient="records")
-
-
-def limit_records(records: list[dict], max_records: int) -> list[dict]:
-    if not records:
-        return records
-    return records[:max_records]
-
-
-def _read_csv(table_name: str) -> pd.DataFrame:
-    path = DATA_DIR / table_name
-    if not path.exists():
-        raise FileNotFoundError(f"CSV not found: {path}")
-    print(pd.DataFrame)
-    return pd.read_csv(path)
-
-
-def _parse_date(value: str | None) -> pd.Timestamp | None:
-    if not value:
-        return None
-    return pd.to_datetime(value, errors="coerce")
-
-
-def _parse_on_date(series: pd.Series | None) -> pd.Series:
-    # CSV uses dd/mm/yyyy
-    if series is None:
-        return pd.Series(dtype="datetime64[ns]")
-    return pd.to_datetime(series, errors="coerce", dayfirst=True)
-
-
-def load_interactions_csv(start_date: str, end_date: str, workgroup: str) -> pd.DataFrame:
-    df = _read_csv("Interactions.csv")
-    df["OnDate"] = _parse_on_date(df.get("OnDate"))
-
-    start_dt = _parse_date(start_date)
-    end_dt = _parse_date(end_date)
-    if start_dt is not None:
-        df = df[df["OnDate"] >= start_dt]
-    if end_dt is not None:
-        df = df[df["OnDate"] <= end_dt]
-
-    if workgroup and "Workgroup" in df.columns:
-        wg = workgroup.strip().casefold()
-        df = df[df["Workgroup"].fillna("").str.strip().str.casefold() == wg]
-
-    return df
-
-
-def load_user_status_csv(start_date: str, end_date: str) -> pd.DataFrame:
-    df = _read_csv("UserStatus.csv")
-    df["OnDate"] = _parse_on_date(df.get("OnDate"))
-
-    start_dt = _parse_date(start_date)
-    end_dt = _parse_date(end_date)
-    if start_dt is not None:
-        df = df[df["OnDate"] >= start_dt]
-    if end_dt is not None:
-        df = df[df["OnDate"] <= end_dt]
-
-    return df
+def _thread_not_found(thread_id):
+    return _error(f"Thread '{thread_id}' not found.", 404)
 
 
 # ----------------------------
@@ -163,32 +29,30 @@ def load_user_status_csv(start_date: str, end_date: str) -> pd.DataFrame:
 # ----------------------------
 @app.get("/health")
 def health():
-    return jsonify({
-        "ok": True,
-        "assistant_id": ASSISTANT_ID,
-        "has_openai_key": bool(get_setting("OPENAI_API_KEY")),
-        "timeout_s": OPENAI_TIMEOUT_S
-    })
+    return jsonify({"ok": True, "has_openai_key": bool(os.getenv("OPENAI_API_KEY"))})
 
 
 @app.get("/threads/<thread_id>/messages")
 def thread_messages(thread_id):
     try:
+        if not data_controller.chat_exists(thread_id):
+            return _thread_not_found(thread_id)
         messages = data_controller.get_messages(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id, "messages": messages})
     except Exception as e:
         logging.exception("Error in /threads/<thread_id>/messages")
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return _error(str(e), 500)
 
 
 @app.delete("/threads/<thread_id>")
 def delete_thread(thread_id: str):
     try:
-        data_controller.delete_chat(thread_id)
+        if data_controller.delete_chat(thread_id) is None:
+            return _thread_not_found(thread_id)
         return jsonify({"ok": True, "thread_id": thread_id})
     except Exception as e:
         logging.exception("Error in DELETE /threads/<thread_id>")
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return _error(str(e), 500)
 
 
 @app.post("/analyze")
@@ -197,97 +61,56 @@ def analyze():
     POST /analyze
     Body JSON:
     {
-      "start_date": "2025-06-05",
-      "end_date": "2025-06-06",
+      "start_date": "05/06/2025",      # dd/mm/yyyy or yyyy-mm-dd
+      "end_date": "06/06/2025",
       "workgroup": "US Onboarding",
-      "sla1": 20,
-      "sla2": 40,
-      "sla3": 60,
-      "interval": 1440,
+      "sla1": 20, "sla2": 40, "sla3": 60,   # seconds, optional
+      "interval": 1440,                # minutes per breakdown row, optional
       "question": "give overview of agents and queues",
-      "thread_id": null
+      "thread_id": null                # continue an existing chat, optional
     }
 
-    Returns:
-    {
-      "ok": true,
-      "thread_id": "...",
-      "analysis": "....",
-      "datasets": {...}
-    }
+    KPIs are computed over every matching CSV row and sent to the model;
+    they are also stored on the chat so /chat follow-ups can use them.
     """
-    data = request.get_json(force=True) or {}
-
-    start_date = data.get("start_date")
-    end_date = data.get("end_date")
-    workgroup = data.get("workgroup")
-    sla1 = data.get("sla1")
-    sla2 = data.get("sla2")
-    sla3 = data.get("sla3")
-    interval = data.get("interval", 1440)  # default: daily
-    question = data.get("question", "give overview of agents and queues")
-    chat_id = (data.get("thread_id") or "").strip() or None
-    chat_id = data_controller.get_or_create_chat(chat_id)
-    if not start_date or not end_date or not workgroup:
-        return jsonify({"ok": False, "error": "start_date, end_date, workgroup are required"}), 400
+    data = request.get_json(silent=True) or {}
+    question = (data.get("question") or "").strip() or "give overview of agents and queues"
 
     try:
-        df_intervals = load_interactions_csv(
-            start_date=start_date,
-            end_date=end_date,
-            workgroup=workgroup
+        metrics = build_metrics(
+            start_date=data.get("start_date"),
+            end_date=data.get("end_date"),
+            workgroup=data.get("workgroup"),
+            slas=[data.get("sla1"), data.get("sla2"), data.get("sla3")],
+            interval=data.get("interval"),
         )
-        df_prod = load_user_status_csv(
-            start_date=start_date,
-            end_date=end_date
-        )
-        print(df_intervals)
-        intervals_records = df_to_records(df_intervals)
-        prod_records = df_to_records(df_prod)
-        datasets = {
-            "Interactions": limit_records(
-                intervals_records,
-                MAX_RECORDS_PER_DATASET
-            ),
-            "UserStatus": limit_records(
-                prod_records,
-                MAX_RECORDS_PER_DATASET
-            )
-        }
-        dataset_meta = {
-            "Interactions": {
-                "total_rows": len(intervals_records),
-                "sent_rows": min(len(intervals_records), MAX_RECORDS_PER_DATASET),
-                "limit": MAX_RECORDS_PER_DATASET,
-            },
-            "UserStatus": {
-                "total_rows": len(prod_records),
-                "sent_rows": min(len(prod_records), MAX_RECORDS_PER_DATASET),
-                "limit": MAX_RECORDS_PER_DATASET,
-            },
-        }
+    except InputError as e:
+        return _error(str(e), 400)
+    except Exception as e:
+        logging.exception("Error computing metrics in /analyze")
+        return _error(str(e), 500)
 
-        client = LlmClient()
-        answer = client.analyze(chat_id=chat_id, user_input=question, datasets=datasets)
+    try:
+        # Only create the chat once the request is known to be valid.
+        chat_id = data_controller.get_or_create_chat(data.get("thread_id"))
+        data_controller.set_chat_metrics(chat_id, metrics)
+
+        answer = LlmClient().analyze(chat_id=chat_id, user_input=question, metrics=metrics)
         data_controller.create_message(chat_id=chat_id, role="user", content=question)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
-
         summarizer.summarize(chat_id)
 
         return jsonify({
             "ok": True,
             "thread_id": chat_id,
-            "assistant_id": ASSISTANT_ID,
             "analysis": answer,
             "prompt_text": question,
-            "datasets": datasets,
-            "dataset_meta": dataset_meta,
-            "messages": None
+            "metrics": metrics,
+            "coverage": metrics["coverage"],
         })
-
     except Exception as e:
         logging.exception("Error in /analyze")
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return _error(str(e), 500)
 
 
 @app.post("/chat")
@@ -301,33 +124,26 @@ def chat():
       "message": "Explain the key risks and next steps."
     }
     """
-    data = request.get_json(force=True) or {}
-    chat_id = (data.get("thread_id") or "").strip()
-    message = data.get("message")
+    data = request.get_json(silent=True) or {}
+    chat_id = str(data.get("thread_id") or "").strip()
+    message = str(data.get("message") or "").strip()
     if not chat_id or not message:
-        return jsonify({"ok": False, "error": "thread_id and message are required"}), 400
+        return _error("thread_id and message are required", 400)
 
     try:
-        client = LlmClient()
-        answer = client.chat(chat_id=chat_id, user_input=message)
+        if not data_controller.chat_exists(chat_id):
+            return _thread_not_found(chat_id)
+        answer = LlmClient().chat(chat_id=chat_id, user_input=message)
         data_controller.create_message(chat_id=chat_id, role="user", content=message)
         data_controller.create_message(chat_id=chat_id, role="assistant", content=answer)
         summarizer.summarize(chat_id)
-        return jsonify({
-            "ok": True,
-            "thread_id": chat_id,
-            "assistant_id": ASSISTANT_ID,
-            "answer": answer,
-            "messages": None
-        })
+        return jsonify({"ok": True, "thread_id": chat_id, "answer": answer})
     except Exception as e:
         logging.exception("Error in /chat")
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return _error(str(e), 500)
 
 
 if __name__ == "__main__":
-    # Example:
-    #   set OPENAI_API_KEY=...
-    #   python ccopt_assistant.py
     port = int(os.getenv("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    debug = os.getenv("FLASK_DEBUG", "0") == "1"
+    app.run(host=os.getenv("HOST", "127.0.0.1"), port=port, debug=debug)

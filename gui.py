@@ -117,32 +117,39 @@ def _normalize_markdown_text(text: str) -> str:
 # API's
 # --------------------------------
 
+def _json_or_raise(resp: requests.Response) -> dict:
+    """Like raise_for_status, but keeps the API's own error message."""
+    if resp.ok:
+        return resp.json()
+    try:
+        message = resp.json().get("error") or resp.reason
+    except ValueError:
+        message = resp.reason
+    raise requests.HTTPError(f"{message} (HTTP {resp.status_code})", response=resp)
+
+
 def call_analyze_api(payload: dict) -> dict:
     url = f"{API_BASE_URL}/analyze"
     resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=180)
-    resp.raise_for_status()
-    return resp.json()
+    return _json_or_raise(resp)
 
 
 def call_chat_api(payload: dict) -> dict:
     url = f"{API_BASE_URL}/chat"
     resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=180)
-    resp.raise_for_status()
-    return resp.json()
+    return _json_or_raise(resp)
 
 
 def call_messages_api(thread_id: str) -> dict:
     url = f"{API_BASE_URL}/threads/{thread_id}/messages"
     resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
-    return resp.json()
+    return _json_or_raise(resp)
 
 
 def call_delete_thread_api(thread_id: str) -> dict:
     url = f"{API_BASE_URL}/threads/{thread_id}"
     resp = requests.delete(url, timeout=30)
-    resp.raise_for_status()
-    return resp.json()
+    return _json_or_raise(resp)
 
 
 # --------------------------------
@@ -190,7 +197,7 @@ def process_analyze(form: AnalysisForm) -> tuple[str, str, list[str]]:
         "question": form.analysis_question.data,
         # optional thread_id passthrough
         "thread_id": (form.thread_id.data or "").strip() or None,
-        # interval is supported by ccopt_assistant.py, but we keep default 1440 there
+        # interval (minutes per breakdown row) defaults to 1440 = daily in the API
     }
 
     app.logger.info("Analyze request payload: %s", api_payload)
@@ -204,12 +211,16 @@ def process_analyze(form: AnalysisForm) -> tuple[str, str, list[str]]:
         f"API: {API_BASE_URL}/analyze",
         f"Thread: {thread_id or '(new)'}",
     ]
-    dataset_meta = api_response.get("dataset_meta") or {}
-    if dataset_meta:
-        for name, meta in dataset_meta.items():
-            log_lines.append(
-                f"{name}: sent {meta.get('sent_rows')} of {meta.get('total_rows')} (limit {meta.get('limit')})"
-            )
+    coverage = api_response.get("coverage") or {}
+    if coverage:
+        log_lines.append(
+            f"Interactions analysed: {coverage.get('interaction_records_analysed')} records, "
+            f"{coverage.get('agents_in_interactions')} agents"
+        )
+        log_lines.append(
+            f"UserStatus analysed: {coverage.get('status_records_analysed')} records, "
+            f"{coverage.get('agents_with_status_data')} agents with status data"
+        )
     prompt_text = api_response.get("prompt_text") or ""
     if prompt_text:
         log_lines.append("PROMPT:")
